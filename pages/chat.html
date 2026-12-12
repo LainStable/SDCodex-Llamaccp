@@ -1,0 +1,768 @@
+<!DOCTYPE html>
+<html class="dark" lang="en">
+<head>
+<meta charset="utf-8"/>
+<meta content="width=device-width, initial-scale=1.0" name="viewport"/>
+<title>Llamaccp Chat · SDCodex</title>
+<link href="https://fonts.googleapis.com" rel="preconnect"/>
+<link crossorigin="" href="https://fonts.gstatic.com" rel="preconnect"/>
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700;800&family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&display=swap" rel="stylesheet"/>
+<script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+<script>
+tailwind.config = {
+  darkMode: "class",
+  theme: {
+    extend: {
+      colors: {
+        background: "#0f131c",
+        surface: "#0f131c",
+        "surface-container-lowest": "#0a0e17",
+        "surface-container-low": "#181b25",
+        "surface-container": "#1c1f29",
+        "surface-container-high": "#262a34",
+        "surface-container-highest": "#31353f",
+        "badge-checkpoint": "#6366F1",
+        "badge-sdxl": "#06B6D4",
+        primary: "#c0c1ff",
+        secondary: "#4cd7f6",
+        "status-active": "#10B981",
+        "status-warning": "#F59E0B",
+        "status-alert": "#EF4444",
+        "on-surface": "#dfe2ef",
+        "on-surface-variant": "#c7c4d7",
+        outline: "#908fa0",
+        "outline-variant": "#464554"
+      },
+      fontFamily: { display: ["Geist"], body: ["Inter"], mono: ["JetBrains Mono"] }
+    }
+  }
+};
+</script>
+<style>
+  html, body { height: 100%; overflow: hidden; }
+  .material-symbols-outlined { font-variation-settings: 'FILL' 0, 'wght' 400, 'GRAD' 0, 'opsz' 20; font-size: 18px; line-height: 1; display: inline-block; vertical-align: middle; }
+  .sd-btn { display: inline-flex; align-items: center; gap: 6px; padding: 6px 10px; border-radius: 3px; font-family: "JetBrains Mono", monospace; font-size: 11px; border: 1px solid rgba(255,255,255,0.12); background: rgba(255,255,255,0.04); color: #dfe2ef; cursor: pointer; transition: all 0.15s; }
+  .sd-btn:hover:not(:disabled) { border-color: rgba(99,102,241,0.6); background: rgba(99,102,241,0.12); color: #fff; }
+  .sd-btn:disabled { opacity: 0.45; cursor: not-allowed; }
+  .sd-btn-primary { background: #6366f1; border-color: #6366f1; color: #fff; }
+  .sd-btn-primary:hover:not(:disabled) { background: #4f46e5; border-color: #4f46e5; }
+  .sd-btn-danger { border-color: rgba(239,68,68,0.4); color: #fca5a5; }
+  .sd-btn-danger:hover:not(:disabled) { background: rgba(239,68,68,0.18); border-color: #ef4444; color: #fff; }
+  .sd-btn[aria-pressed="true"] { background: rgba(99,102,241,0.22); border-color: #6366f1; color: #fff; }
+
+  .md-body h1, .md-body h2, .md-body h3 { font-family: "Geist", sans-serif; color: #fff; font-weight: 600; margin: 12px 0 6px; }
+  .md-body h1 { font-size: 1.1rem; border-bottom: 1px solid rgba(255,255,255,0.08); padding-bottom: 4px; }
+  .md-body h2 { font-size: 0.98rem; }
+  .md-body h3 { font-size: 0.9rem; }
+  .md-body p { margin: 6px 0; line-height: 1.6; color: #dfe2ef; font-size: 13px; }
+  .md-body ul, .md-body ol { margin: 6px 0 6px 18px; color: #dfe2ef; font-size: 13px; list-style: disc; }
+  .md-body ol { list-style: decimal; }
+  .md-body code { font-family: "JetBrains Mono", monospace; font-size: 11.5px; background: #0a0e17; padding: 1px 5px; border-radius: 3px; color: #4cd7f6; }
+  .md-body .code-wrap { position: relative; margin: 8px 0; border-radius: 4px; border: 1px solid rgba(255,255,255,0.1); background: #0a0e17; overflow: hidden; }
+  .md-body .code-head { display: flex; align-items: center; justify-content: space-between; padding: 4px 10px; background: #181b25; border-bottom: 1px solid rgba(255,255,255,0.07); font-family: "JetBrains Mono", monospace; font-size: 10px; color: #908fa0; }
+  .md-body .code-wrap pre { margin: 0; padding: 10px; overflow-x: auto; }
+  .md-body .code-wrap pre code { background: transparent; padding: 0; color: #dfe2ef; font-size: 11.5px; line-height: 1.5; }
+  .md-body blockquote { border-left: 2px solid #6366f1; padding-left: 10px; margin: 8px 0; color: #c7c4d7; font-style: italic; }
+  .md-body a { color: #4cd7f6; text-decoration: underline; }
+
+  .toast { position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%); z-index: 60; padding: 8px 14px; border-radius: 3px; font-family: "JetBrains Mono", monospace; font-size: 11px; background: #181b25; border: 1px solid rgba(99,102,241,0.5); color: #fff; box-shadow: 0 10px 30px rgba(0,0,0,0.45); }
+  .toast.error { border-color: rgba(239,68,68,0.6); color: #fecaca; }
+</style>
+</head>
+<body class="bg-background text-on-surface antialiased font-body flex flex-col h-screen">
+
+  <!-- Top Bar -->
+  <header class="shrink-0 flex flex-wrap items-center justify-between gap-2 border-b border-outline-variant/30 bg-surface-container-low px-3.5 py-2.5">
+    <div class="flex items-center gap-2.5 min-w-0">
+      <button id="btn-toggle-history" type="button" class="sd-btn px-2" title="Toggle conversations" aria-pressed="true">
+        <span class="material-symbols-outlined text-[16px]">dock_to_right</span>
+      </button>
+      <span class="font-display font-bold text-white text-sm tracking-tight">Llamaccp</span>
+      <span class="rounded-[3px] bg-badge-checkpoint/20 border border-badge-checkpoint/40 px-1.5 py-0.5 font-mono text-[10px] text-primary uppercase">Chat</span>
+      <span id="srv-badge" class="inline-flex items-center gap-1.5 rounded-[3px] bg-surface-container-lowest border border-outline-variant/30 px-2.5 py-1 font-mono text-[11px] text-outline truncate max-w-[340px]">
+        <span id="srv-dot" class="w-2 h-2 rounded-full bg-outline shrink-0"></span>
+        <span id="srv-label" class="truncate">Checking llama.cpp…</span>
+      </span>
+    </div>
+
+    <div class="flex items-center gap-1.5">
+      <span id="gen-stats" class="hidden font-mono text-[10px] text-secondary px-2 py-1 rounded-[3px] bg-surface-container-lowest border border-outline-variant/30"></span>
+      <button id="btn-new-chat" type="button" class="sd-btn">
+        <span class="material-symbols-outlined text-[15px]">add</span>New Chat
+      </button>
+      <button id="btn-export-chat" type="button" class="sd-btn" title="Export conversation JSON">
+        <span class="material-symbols-outlined text-[15px]">download</span>
+      </button>
+      <button id="btn-toggle-params" type="button" class="sd-btn" title="Toggle generation parameters" aria-pressed="true">
+        <span class="material-symbols-outlined text-[15px]">tune</span>Params
+      </button>
+      <a href="/api/plugins/llamaccp/page/models" class="sd-btn sd-btn-primary">
+        <span class="material-symbols-outlined text-[15px]">deployed_code</span>Models
+      </a>
+    </div>
+  </header>
+
+  <!-- Main 3-Pane Workspace -->
+  <div class="flex-1 min-h-0 flex overflow-hidden">
+
+    <!-- Left Sidebar: Conversations -->
+    <aside id="pane-history" class="w-64 shrink-0 border-r border-outline-variant/30 bg-surface-container-lowest/60 flex flex-col">
+      <div class="p-2.5 border-b border-outline-variant/20 flex items-center justify-between">
+        <span class="font-mono text-[10px] uppercase tracking-wider text-outline font-semibold">Conversations</span>
+        <button id="btn-clear-all" type="button" class="font-mono text-[10px] text-outline hover:text-status-alert">Clear all</button>
+      </div>
+      <div id="conv-list" class="flex-1 overflow-y-auto p-2 flex flex-col gap-1"></div>
+    </aside>
+
+    <!-- Center: Chat Thread & Composer -->
+    <main class="flex-1 min-w-0 flex flex-col bg-background">
+      <!-- No Model Banner -->
+      <div id="no-model-banner" class="hidden mx-4 mt-3 rounded-[3px] border border-status-warning/40 bg-status-warning/10 px-3.5 py-2 flex items-center justify-between gap-3">
+        <div class="font-mono text-[11px] text-amber-200">
+          No model is currently loaded in llama.cpp. Load a GGUF model to start chatting.
+        </div>
+        <a href="/api/plugins/llamaccp/page/models" class="sd-btn shrink-0">Go to Models</a>
+      </div>
+
+      <!-- Messages -->
+      <div id="chat-scroll" class="flex-1 overflow-y-auto px-4 md:px-8 py-5">
+        <div id="chat-empty" class="max-w-xl mx-auto mt-16 text-center">
+          <div class="inline-flex items-center justify-center w-11 h-11 rounded-lg border border-badge-checkpoint/40 bg-badge-checkpoint/15 text-primary mb-3">
+            <span class="material-symbols-outlined text-2xl">terminal</span>
+          </div>
+          <h1 class="font-display text-lg font-semibold text-white">llama.cpp Chat Studio</h1>
+          <p class="mt-1.5 font-mono text-xs text-outline leading-relaxed">
+            Streaming OpenAI-compatible chat backed by your local <code class="text-secondary">llama-server</code> at <code class="text-primary">/llamaccp/v1</code>.
+          </p>
+          <div class="mt-4 flex flex-wrap justify-center gap-2">
+            <button type="button" class="prompt-chip sd-btn" data-prompt="Explain how KV cache quantization works in llama.cpp in 3 concise bullet points.">KV cache quantization</button>
+            <button type="button" class="prompt-chip sd-btn" data-prompt="Write a clean Python function to stream SSE chunks from an OpenAI-compatible API.">Python SSE client</button>
+            <button type="button" class="prompt-chip sd-btn" data-prompt="Summarize the trade-offs between Q4_K_M, Q5_K_M, and Q8_0 GGUF quantizations.">GGUF quants</button>
+          </div>
+        </div>
+        <div id="messages" class="max-w-3xl mx-auto flex flex-col gap-4"></div>
+      </div>
+
+      <!-- Composer -->
+      <div class="shrink-0 border-t border-outline-variant/30 bg-surface-container-low/70 px-4 md:px-8 py-3">
+        <div class="max-w-3xl mx-auto flex flex-col gap-2">
+          <div class="flex items-end gap-2 rounded-lg border border-outline-variant/40 bg-surface-container-lowest p-2 focus-within:border-badge-checkpoint">
+            <textarea id="chat-input" rows="1" placeholder="Send a message… (Enter to send, Shift+Enter for newline)" class="flex-1 resize-none border-0 bg-transparent p-1 font-body text-sm text-white placeholder:text-outline focus:ring-0 max-h-44"></textarea>
+            <button id="btn-stop" type="button" class="hidden sd-btn sd-btn-danger shrink-0">
+              <span class="material-symbols-outlined text-[16px]">stop</span>Stop
+            </button>
+            <button id="btn-send" type="button" class="sd-btn sd-btn-primary shrink-0">
+              <span class="material-symbols-outlined text-[16px]">arrow_upward</span>Send
+            </button>
+          </div>
+          <div class="flex items-center justify-between font-mono text-[10px] text-outline">
+            <span id="composer-hint">Streaming via /llamaccp/v1/chat/completions</span>
+            <button id="btn-clear-chat" type="button" class="hover:text-white">Clear messages</button>
+          </div>
+        </div>
+      </div>
+    </main>
+
+    <!-- Right Sidebar: llama.cpp Sampling Parameters -->
+    <aside id="pane-params" class="w-72 shrink-0 border-l border-outline-variant/30 bg-surface-container-low/70 flex flex-col overflow-y-auto">
+      <div class="p-3 border-b border-outline-variant/20 flex items-center justify-between">
+        <span class="font-mono text-[10px] uppercase tracking-wider text-white font-semibold">Generation Parameters</span>
+        <button id="btn-reset-params" type="button" class="font-mono text-[10px] text-secondary hover:underline">Reset</button>
+      </div>
+      <div class="p-3 flex flex-col gap-3 font-mono text-[11px]">
+        <label class="flex flex-col gap-1">
+          <span class="text-outline text-[10px] uppercase">System Prompt</span>
+          <textarea id="param-system" rows="4" placeholder="You are a helpful assistant." class="rounded-[3px] border border-outline-variant/40 bg-surface-container-lowest p-2 text-xs text-white placeholder:text-outline focus:border-badge-checkpoint focus:outline-none"></textarea>
+        </label>
+
+        <div class="grid grid-cols-2 gap-2.5">
+          <label class="flex flex-col gap-1">
+            <span class="text-outline text-[10px]">Temperature</span>
+            <input id="param-temp" type="number" step="0.05" min="0" max="2" class="rounded-[3px] border border-outline-variant/40 bg-surface-container-lowest px-2 py-1 text-white"/>
+          </label>
+          <label class="flex flex-col gap-1">
+            <span class="text-outline text-[10px]">Top-P</span>
+            <input id="param-top-p" type="number" step="0.05" min="0" max="1" class="rounded-[3px] border border-outline-variant/40 bg-surface-container-lowest px-2 py-1 text-white"/>
+          </label>
+          <label class="flex flex-col gap-1">
+            <span class="text-outline text-[10px]">Top-K</span>
+            <input id="param-top-k" type="number" step="1" min="0" max="500" class="rounded-[3px] border border-outline-variant/40 bg-surface-container-lowest px-2 py-1 text-white"/>
+          </label>
+          <label class="flex flex-col gap-1">
+            <span class="text-outline text-[10px]">Min-P</span>
+            <input id="param-min-p" type="number" step="0.01" min="0" max="1" class="rounded-[3px] border border-outline-variant/40 bg-surface-container-lowest px-2 py-1 text-white"/>
+          </label>
+          <label class="flex flex-col gap-1">
+            <span class="text-outline text-[10px]">Repeat Penalty</span>
+            <input id="param-repeat" type="number" step="0.05" min="0.5" max="2" class="rounded-[3px] border border-outline-variant/40 bg-surface-container-lowest px-2 py-1 text-white"/>
+          </label>
+          <label class="flex flex-col gap-1">
+            <span class="text-outline text-[10px]">Max Tokens</span>
+            <input id="param-max-tokens" type="number" step="64" min="-1" max="65536" class="rounded-[3px] border border-outline-variant/40 bg-surface-container-lowest px-2 py-1 text-white"/>
+          </label>
+          <label class="flex flex-col gap-1 col-span-2">
+            <span class="text-outline text-[10px]">Seed (-1 = random)</span>
+            <input id="param-seed" type="number" step="1" min="-1" class="rounded-[3px] border border-outline-variant/40 bg-surface-container-lowest px-2 py-1 text-white"/>
+          </label>
+        </div>
+
+        <label class="flex items-center gap-2 pt-1 cursor-pointer">
+          <input id="param-stream" type="checkbox" class="rounded border-outline-variant bg-surface-container-lowest accent-[#6366f1]"/>
+          <span class="text-on-surface-variant">Stream responses (SSE)</span>
+        </label>
+      </div>
+    </aside>
+
+  </div>
+
+  <div id="toast" class="toast hidden" role="status"></div>
+
+  <!-- In-page confirm modal -->
+  <div id="confirm-modal" class="hidden fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4" role="dialog" aria-modal="true">
+    <div class="w-full max-w-md rounded-lg border border-outline-variant/40 bg-surface-container-low p-4 shadow-xl">
+      <h3 id="confirm-title" class="font-display text-sm font-semibold text-white">Confirm</h3>
+      <p id="confirm-body" class="mt-2 font-mono text-xs text-on-surface-variant"></p>
+      <div class="mt-4 flex justify-end gap-2">
+        <button id="confirm-cancel" type="button" class="sd-btn">Cancel</button>
+        <button id="confirm-ok" type="button" class="sd-btn sd-btn-danger">Confirm</button>
+      </div>
+    </div>
+  </div>
+
+<script>
+(() => {
+  const STORAGE_CONVS = 'llamaccp.conversations.v1';
+  const STORAGE_ACTIVE = 'llamaccp.active_conv.v1';
+  const STORAGE_PARAMS = 'llamaccp.chat_params.v1';
+
+  const DEFAULT_PARAMS = {
+    system: 'You are a helpful, concise AI assistant.',
+    temperature: 0.7,
+    top_p: 0.9,
+    top_k: 40,
+    min_p: 0.05,
+    repeat_penalty: 1.1,
+    max_tokens: 2048,
+    seed: -1,
+    stream: true,
+  };
+
+  let conversations = [];
+  let activeId = null;
+  let params = { ...DEFAULT_PARAMS };
+  let activeModelName = '';
+  let abortCtrl = null;
+  let isGenerating = false;
+
+  const $ = (id) => document.getElementById(id);
+  const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+
+  function notify(msg, isErr = false) {
+    const el = $('toast');
+    el.textContent = msg;
+    el.className = isErr ? 'toast error' : 'toast';
+    el.classList.remove('hidden');
+    clearTimeout(el._t);
+    el._t = setTimeout(() => el.classList.add('hidden'), 3200);
+  }
+
+  function confirmModal(title, body) {
+    return new Promise((resolve) => {
+      $('confirm-title').textContent = title;
+      $('confirm-body').textContent = body;
+      $('confirm-modal').classList.remove('hidden');
+      const done = (val) => {
+        $('confirm-modal').classList.add('hidden');
+        $('confirm-ok').onclick = null;
+        $('confirm-cancel').onclick = null;
+        resolve(val);
+      };
+      $('confirm-ok').onclick = () => done(true);
+      $('confirm-cancel').onclick = () => done(false);
+    });
+  }
+
+  function loadState() {
+    try {
+      const raw = JSON.parse(localStorage.getItem(STORAGE_CONVS) || '[]');
+      if (Array.isArray(raw)) conversations = raw;
+    } catch { conversations = []; }
+    try {
+      const p = JSON.parse(localStorage.getItem(STORAGE_PARAMS) || '{}');
+      if (p && typeof p === 'object') params = { ...DEFAULT_PARAMS, ...p };
+    } catch { params = { ...DEFAULT_PARAMS }; }
+
+    if (!conversations.length) {
+      createConversation(false);
+    } else {
+      const savedId = localStorage.getItem(STORAGE_ACTIVE);
+      activeId = conversations.some((c) => c.id === savedId) ? savedId : conversations[0].id;
+    }
+    syncParamsToUi();
+  }
+
+  function saveConversations() {
+    try {
+      localStorage.setItem(STORAGE_CONVS, JSON.stringify(conversations));
+      if (activeId) localStorage.setItem(STORAGE_ACTIVE, activeId);
+    } catch { /* ignore quota */ }
+  }
+
+  function saveParams() {
+    params = {
+      system: $('param-system').value,
+      temperature: Number($('param-temp').value),
+      top_p: Number($('param-top-p').value),
+      top_k: Number($('param-top-k').value),
+      min_p: Number($('param-min-p').value),
+      repeat_penalty: Number($('param-repeat').value),
+      max_tokens: Number($('param-max-tokens').value),
+      seed: Number($('param-seed').value),
+      stream: $('param-stream').checked,
+    };
+    try { localStorage.setItem(STORAGE_PARAMS, JSON.stringify(params)); } catch {}
+  }
+
+  function syncParamsToUi() {
+    $('param-system').value = params.system ?? '';
+    $('param-temp').value = params.temperature ?? 0.7;
+    $('param-top-p').value = params.top_p ?? 0.9;
+    $('param-top-k').value = params.top_k ?? 40;
+    $('param-min-p').value = params.min_p ?? 0.05;
+    $('param-repeat').value = params.repeat_penalty ?? 1.1;
+    $('param-max-tokens').value = params.max_tokens ?? 2048;
+    $('param-seed').value = params.seed ?? -1;
+    $('param-stream').checked = params.stream !== false;
+  }
+
+  function currentConv() {
+    return conversations.find((c) => c.id === activeId) || conversations[0];
+  }
+
+  function createConversation(render = true) {
+    const id = `conv_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+    const conv = { id, title: 'New Chat', updatedAt: Date.now(), messages: [] };
+    conversations.unshift(conv);
+    activeId = id;
+    saveConversations();
+    if (render) {
+      renderConvList();
+      renderMessages();
+    }
+    return conv;
+  }
+
+  function inlineMd(s) {
+    return esc(s)
+      .replace(/`([^`]+)`/g, '<code>$1</code>')
+      .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
+      .replace(/\*([^*]+)\*/g, '<em>$1</em>')
+      .replace(/\[([^\]]+)\]\((https?:\/\/[^)]+)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>');
+  }
+
+  function renderMarkdown(md) {
+    let text = String(md || '').replace(/\r\n/g, '\n');
+    const codeBlocks = [];
+    text = text.replace(/```([a-zA-Z0-9_-]*)\n?([\s\S]*?)```/g, (_, lang, code) => {
+      const idx = codeBlocks.length;
+      const label = lang ? esc(lang) : 'code';
+      codeBlocks.push(
+        `<div class="code-wrap"><div class="code-head"><span>${label}</span><button type="button" class="copy-code-btn hover:text-white" data-code="${esc(code.trimEnd())}">Copy</button></div><pre><code>${esc(code.trimEnd())}</code></pre></div>`
+      );
+      return `\x00CODE${idx}\x00`;
+    });
+    const lines = text.split('\n');
+    const out = [];
+    let inList = false;
+    for (const raw of lines) {
+      const line = raw.trimEnd();
+      if (line.startsWith('\x00CODE')) {
+        if (inList) { out.push('</ul>'); inList = false; }
+        out.push(line);
+        continue;
+      }
+      const h = line.match(/^(#{1,3})\s+(.*)$/);
+      if (h) {
+        if (inList) { out.push('</ul>'); inList = false; }
+        const lvl = h[1].length;
+        out.push(`<h${lvl}>${inlineMd(h[2])}</h${lvl}>`);
+        continue;
+      }
+      if (line.startsWith('> ')) {
+        if (inList) { out.push('</ul>'); inList = false; }
+        out.push(`<blockquote>${inlineMd(line.slice(2))}</blockquote>`);
+        continue;
+      }
+      const li = line.match(/^\s*[-*]\s+(.*)$/);
+      if (li) {
+        if (!inList) { out.push('<ul>'); inList = true; }
+        out.push(`<li>${inlineMd(li[1])}</li>`);
+        continue;
+      }
+      if (inList) { out.push('</ul>'); inList = false; }
+      if (line.trim()) out.push(`<p>${inlineMd(line)}</p>`);
+    }
+    if (inList) out.push('</ul>');
+    return out.join('\n').replace(/\x00CODE(\d+)\x00/g, (_, i) => codeBlocks[Number(i)] || '');
+  }
+
+  function splitThinking(content, explicitReasoning = '') {
+    let reasoning = explicitReasoning || '';
+    let body = String(content || '');
+    const m = body.match(/<think>([\s\S]*?)(?:<\/think>|$)/i);
+    if (m) {
+      if (!reasoning) reasoning = m[1].trim();
+      body = body.replace(m[0], '').trim();
+    }
+    return { reasoning, body };
+  }
+
+  function renderConvList() {
+    const el = $('conv-list');
+    el.innerHTML = conversations.map((c) => {
+      const active = c.id === activeId;
+      return `<div class="group flex items-center gap-1 rounded-[3px] border px-2 py-1.5 cursor-pointer ${active ? 'border-badge-checkpoint bg-badge-checkpoint/15 text-white' : 'border-transparent hover:bg-surface-container-low text-on-surface-variant'}" data-cid="${esc(c.id)}">
+        <span class="flex-1 truncate font-mono text-[11px]">${esc(c.title || 'New Chat')}</span>
+        <button type="button" class="del-conv opacity-0 group-hover:opacity-100 text-outline hover:text-status-alert px-1" data-del="${esc(c.id)}" title="Delete">
+          <span class="material-symbols-outlined text-[14px]">close</span>
+        </button>
+      </div>`;
+    }).join('');
+
+    el.querySelectorAll('[data-cid]').forEach((row) => {
+      row.onclick = (e) => {
+        if (e.target.closest('.del-conv')) return;
+        activeId = row.getAttribute('data-cid');
+        saveConversations();
+        renderConvList();
+        renderMessages();
+      };
+    });
+    el.querySelectorAll('.del-conv').forEach((btn) => {
+      btn.onclick = (e) => {
+        e.stopPropagation();
+        const cid = btn.getAttribute('data-del');
+        conversations = conversations.filter((c) => c.id !== cid);
+        if (!conversations.length) createConversation(false);
+        else if (activeId === cid) activeId = conversations[0].id;
+        saveConversations();
+        renderConvList();
+        renderMessages();
+      };
+    });
+  }
+
+  function renderMessages() {
+    const conv = currentConv();
+    const msgs = conv ? conv.messages : [];
+    $('chat-empty').classList.toggle('hidden', msgs.length > 0);
+    const wrap = $('messages');
+
+    wrap.innerHTML = msgs.map((m, idx) => {
+      const isUser = m.role === 'user';
+      const { reasoning, body } = isUser ? { reasoning: '', body: m.content } : splitThinking(m.content, m.reasoning);
+      const isLastAssistant = !isUser && idx === msgs.length - 1;
+      return `<div class="flex flex-col gap-1.5 ${isUser ? 'items-end' : 'items-start'}">
+        <div class="flex items-center gap-2 font-mono text-[10px] text-outline">
+          <span class="${isUser ? 'text-primary' : 'text-secondary'} uppercase">${isUser ? 'You' : esc(m.model || activeModelName || 'Assistant')}</span>
+          ${m.timings ? `<span>· ${esc(m.timings)}</span>` : ''}
+        </div>
+        <div class="${isUser ? 'max-w-[85%] rounded-lg border border-badge-checkpoint/40 bg-badge-checkpoint/15 px-3.5 py-2.5 text-sm text-white whitespace-pre-wrap' : 'w-full rounded-lg border border-outline-variant/30 bg-surface-container-low px-4 py-3'}">
+          ${reasoning ? `<details class="mb-2.5 rounded-[3px] border border-outline-variant/30 bg-surface-container-lowest/80 px-2.5 py-1.5">
+            <summary class="cursor-pointer font-mono text-[11px] text-outline hover:text-white select-none">Thought process</summary>
+            <div class="mt-2 font-mono text-[11px] text-on-surface-variant whitespace-pre-wrap leading-relaxed">${esc(reasoning)}</div>
+          </details>` : ''}
+          ${isUser ? esc(body) : `<div class="md-body">${renderMarkdown(body || (isGenerating && isLastAssistant ? '…' : ''))}</div>`}
+        </div>
+        <div class="flex items-center gap-1.5 font-mono text-[10px] text-outline">
+          <button type="button" class="msg-copy hover:text-white px-1" data-idx="${idx}">Copy</button>
+          ${isLastAssistant && !isGenerating ? `<button type="button" class="msg-regen hover:text-secondary px-1" data-idx="${idx}">Regenerate</button>` : ''}
+          ${isUser && !isGenerating ? `<button type="button" class="msg-edit hover:text-primary px-1" data-idx="${idx}">Edit & Resend</button>` : ''}
+          ${!isGenerating ? `<button type="button" class="msg-del hover:text-status-alert px-1" data-idx="${idx}">Delete</button>` : ''}
+        </div>
+      </div>`;
+    }).join('');
+
+    wrap.querySelectorAll('.copy-code-btn').forEach((b) => {
+      b.onclick = async () => {
+        try {
+          await navigator.clipboard.writeText(b.getAttribute('data-code') || '');
+          notify('Copied code');
+        } catch {}
+      };
+    });
+    wrap.querySelectorAll('.msg-copy').forEach((b) => {
+      b.onclick = async () => {
+        const m = msgs[Number(b.getAttribute('data-idx'))];
+        if (!m) return;
+        try { await navigator.clipboard.writeText(m.content || ''); notify('Copied message'); } catch {}
+      };
+    });
+    wrap.querySelectorAll('.msg-del').forEach((b) => {
+      b.onclick = () => {
+        const i = Number(b.getAttribute('data-idx'));
+        conv.messages.splice(i, 1);
+        saveConversations();
+        renderMessages();
+      };
+    });
+    wrap.querySelectorAll('.msg-regen').forEach((b) => {
+      b.onclick = () => {
+        conv.messages.pop();
+        saveConversations();
+        renderMessages();
+        void generateReply();
+      };
+    });
+    wrap.querySelectorAll('.msg-edit').forEach((b) => {
+      b.onclick = () => {
+        const i = Number(b.getAttribute('data-idx'));
+        const text = conv.messages[i]?.content || '';
+        conv.messages.splice(i);
+        saveConversations();
+        renderMessages();
+        $('chat-input').value = text;
+        autoResizeInput();
+        $('chat-input').focus();
+      };
+    });
+
+    const sc = $('chat-scroll');
+    sc.scrollTop = sc.scrollHeight;
+  }
+
+  async function refreshStatus() {
+    try {
+      const res = await fetch('/llamaccp/api/status', { credentials: 'include' });
+      const d = await res.json();
+      const srv = d.server || {};
+      const running = Boolean(srv.running);
+      activeModelName = srv.model?.name || '';
+      $('srv-dot').className = `w-2 h-2 rounded-full shrink-0 ${running ? (srv.healthy ? 'bg-status-active' : 'bg-status-warning animate-pulse') : 'bg-outline'}`;
+      $('srv-label').textContent = running
+        ? `${activeModelName || 'Model'} · :${srv.port}`
+        : 'No model loaded';
+      $('no-model-banner').classList.toggle('hidden', running);
+    } catch {
+      $('srv-label').textContent = 'Status unavailable';
+    }
+  }
+
+  async function sendMessage(overrideText = null) {
+    if (isGenerating) return;
+    const input = $('chat-input');
+    const text = (overrideText !== null ? overrideText : input.value).trim();
+    if (!text) return;
+
+    const conv = currentConv();
+    if (!conv.messages.length) {
+      conv.title = text.slice(0, 40) + (text.length > 40 ? '…' : '');
+      renderConvList();
+    }
+    conv.messages.push({ role: 'user', content: text });
+    conv.updatedAt = Date.now();
+    if (overrideText === null) {
+      input.value = '';
+      autoResizeInput();
+    }
+    saveConversations();
+    renderMessages();
+    await generateReply();
+  }
+
+  async function generateReply() {
+    const conv = currentConv();
+    saveParams();
+
+    const payloadMessages = [];
+    if (params.system && params.system.trim()) {
+      payloadMessages.push({ role: 'system', content: params.system.trim() });
+    }
+    for (const m of conv.messages) {
+      payloadMessages.push({ role: m.role, content: m.content });
+    }
+
+    const body = {
+      model: activeModelName || 'local-model',
+      messages: payloadMessages,
+      temperature: params.temperature,
+      top_p: params.top_p,
+      top_k: params.top_k,
+      min_p: params.min_p,
+      repeat_penalty: params.repeat_penalty,
+      stream: Boolean(params.stream),
+    };
+    if (params.max_tokens > 0) body.max_tokens = params.max_tokens;
+    if (params.seed >= 0) body.seed = params.seed;
+
+    const assistantMsg = { role: 'assistant', content: '', reasoning: '', model: activeModelName || 'llama.cpp', timings: '' };
+    conv.messages.push(assistantMsg);
+
+    isGenerating = true;
+    abortCtrl = new AbortController();
+    $('btn-send').classList.add('hidden');
+    $('btn-stop').classList.remove('hidden');
+    $('gen-stats').classList.remove('hidden');
+    $('gen-stats').textContent = 'Generating…';
+    renderMessages();
+
+    const t0 = performance.now();
+    let tokenApprox = 0;
+
+    try {
+      const res = await fetch('/llamaccp/v1/chat/completions', {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+        signal: abortCtrl.signal,
+      });
+
+      if (!res.ok) {
+        let msg = `HTTP ${res.status}`;
+        try {
+          const errJson = await res.json();
+          msg = errJson?.error?.message || errJson?.error || msg;
+        } catch {}
+        throw new Error(msg);
+      }
+
+      if (!params.stream) {
+        const data = await res.json();
+        const choice = data.choices?.[0]?.message || {};
+        assistantMsg.content = choice.content || '';
+        assistantMsg.reasoning = choice.reasoning_content || '';
+        const tok = data.usage?.completion_tokens || 0;
+        const sec = Math.max(0.05, (performance.now() - t0) / 1000);
+        if (tok) assistantMsg.timings = `${tok} tok · ${(tok / sec).toFixed(1)} tok/s`;
+      } else {
+        const reader = res.body.getReader();
+        const decoder = new TextDecoder();
+        let buffer = '';
+
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          buffer += decoder.decode(value, { stream: true });
+          const lines = buffer.split('\n');
+          buffer = lines.pop() || '';
+
+          for (const line of lines) {
+            const trimmed = line.trim();
+            if (!trimmed || !trimmed.startsWith('data:')) continue;
+            const payload = trimmed.slice(5).trim();
+            if (payload === '[DONE]') continue;
+            try {
+              const chunk = JSON.parse(payload);
+              const delta = chunk.choices?.[0]?.delta || {};
+              if (delta.reasoning_content) {
+                assistantMsg.reasoning += delta.reasoning_content;
+                tokenApprox += 1;
+              }
+              if (delta.content) {
+                assistantMsg.content += delta.content;
+                tokenApprox += 1;
+              }
+              if (chunk.timings?.predicted_per_second) {
+                assistantMsg.timings = `${chunk.timings.predicted_n || tokenApprox} tok · ${Number(chunk.timings.predicted_per_second).toFixed(1)} tok/s`;
+              } else {
+                const sec = Math.max(0.1, (performance.now() - t0) / 1000);
+                assistantMsg.timings = `${tokenApprox} chunks · ${(tokenApprox / sec).toFixed(1)}/s`;
+              }
+              $('gen-stats').textContent = assistantMsg.timings;
+              renderMessages();
+            } catch { /* ignore malformed SSE line */ }
+          }
+        }
+      }
+    } catch (e) {
+      if (e.name === 'AbortError') {
+        assistantMsg.timings = assistantMsg.timings ? `${assistantMsg.timings} (stopped)` : 'stopped';
+      } else {
+        notify(e.message, true);
+        if (!assistantMsg.content && !assistantMsg.reasoning) {
+          assistantMsg.content = `**Error:** ${e.message}`;
+        }
+      }
+    } finally {
+      isGenerating = false;
+      abortCtrl = null;
+      $('btn-send').classList.remove('hidden');
+      $('btn-stop').classList.add('hidden');
+      $('gen-stats').classList.add('hidden');
+      saveConversations();
+      renderMessages();
+    }
+  }
+
+  function autoResizeInput() {
+    const el = $('chat-input');
+    el.style.height = 'auto';
+    el.style.height = `${Math.min(el.scrollHeight, 176)}px`;
+  }
+
+  $('chat-input').addEventListener('input', autoResizeInput);
+  $('chat-input').addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && !e.shiftKey) {
+      e.preventDefault();
+      void sendMessage();
+    }
+  });
+  $('btn-send').onclick = () => void sendMessage();
+  $('btn-stop').onclick = () => { if (abortCtrl) abortCtrl.abort(); };
+  $('btn-new-chat').onclick = () => createConversation(true);
+  $('btn-clear-chat').onclick = async () => {
+    const conv = currentConv();
+    if (!conv || !conv.messages.length) return;
+    if (!(await confirmModal('Clear messages?', 'Remove all messages in the current conversation?'))) return;
+    conv.messages = [];
+    conv.title = 'New Chat';
+    saveConversations();
+    renderConvList();
+    renderMessages();
+  };
+  $('btn-clear-all').onclick = async () => {
+    if (!(await confirmModal('Clear all conversations?', 'Delete all saved chat history in this browser?'))) return;
+    conversations = [];
+    createConversation(true);
+  };
+  $('btn-export-chat').onclick = () => {
+    const conv = currentConv();
+    const blob = new Blob([JSON.stringify(conv, null, 2)], { type: 'application/json' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = `${(conv.title || 'llamaccp-chat').replace(/[^a-z0-9_-]+/gi, '_')}.json`;
+    a.click();
+    URL.revokeObjectURL(a.href);
+  };
+  $('btn-toggle-history').onclick = () => {
+    const hidden = $('pane-history').classList.toggle('hidden');
+    $('btn-toggle-history').setAttribute('aria-pressed', String(!hidden));
+  };
+  $('btn-toggle-params').onclick = () => {
+    const hidden = $('pane-params').classList.toggle('hidden');
+    $('btn-toggle-params').setAttribute('aria-pressed', String(!hidden));
+  };
+  $('btn-reset-params').onclick = () => {
+    params = { ...DEFAULT_PARAMS };
+    syncParamsToUi();
+    saveParams();
+    notify('Parameters reset to defaults');
+  };
+  document.querySelectorAll('.prompt-chip').forEach((btn) => {
+    btn.onclick = () => void sendMessage(btn.getAttribute('data-prompt'));
+  });
+  ['param-system', 'param-temp', 'param-top-p', 'param-top-k', 'param-min-p', 'param-repeat', 'param-max-tokens', 'param-seed', 'param-stream'].forEach((id) => {
+    $(id).addEventListener('change', saveParams);
+  });
+
+  loadState();
+  renderConvList();
+  renderMessages();
+  void refreshStatus();
+  setInterval(refreshStatus, 5000);
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,708 @@
+<!DOCTYPE html>
+<html class="dark" lang="en">
+<head>
+<meta charset="utf-8"/>
+<meta content="width=device-width, initial-scale=1.0" name="viewport"/>
+<title>Llamaccp Models · SDCodex</title>
+<link href="https://fonts.googleapis.com" rel="preconnect"/>
+<link crossorigin="" href="https://fonts.gstatic.com" rel="preconnect"/>
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700;800&family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&display=swap" rel="stylesheet"/>
+<script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+<script>
+tailwind.config = {
+  darkMode: "class",
+  theme: {
+    extend: {
+      colors: {
+        background: "#0f131c",
+        surface: "#0f131c",
+        "surface-container-lowest": "#0a0e17",
+        "surface-container-low": "#181b25",
+        "surface-container": "#1c1f29",
+        "surface-container-high": "#262a34",
+        "surface-container-highest": "#31353f",
+        "badge-checkpoint": "#6366F1",
+        "badge-sdxl": "#06B6D4",
+        primary: "#c0c1ff",
+        secondary: "#4cd7f6",
+        "status-active": "#10B981",
+        "status-warning": "#F59E0B",
+        "status-alert": "#EF4444",
+        "on-surface": "#dfe2ef",
+        "on-surface-variant": "#c7c4d7",
+        outline: "#908fa0",
+        "outline-variant": "#464554"
+      },
+      fontFamily: { display: ["Geist"], body: ["Inter"], mono: ["JetBrains Mono"] }
+    }
+  }
+};
+</script>
+<style>
+  .material-symbols-outlined { font-variation-settings: 'FILL' 0, 'wght' 400, 'GRAD' 0, 'opsz' 20; font-size: 18px; line-height: 1; display: inline-block; vertical-align: middle; }
+  .sd-btn { display: inline-flex; align-items: center; gap: 6px; padding: 6px 12px; border-radius: 3px; font-family: "JetBrains Mono", monospace; font-size: 11px; border: 1px solid rgba(255,255,255,0.12); background: rgba(255,255,255,0.04); color: #dfe2ef; cursor: pointer; transition: all 0.15s; }
+  .sd-btn:hover:not(:disabled) { border-color: rgba(99,102,241,0.6); background: rgba(99,102,241,0.12); color: #fff; }
+  .sd-btn:disabled { opacity: 0.45; cursor: not-allowed; }
+  .sd-btn-primary { background: #6366f1; border-color: #6366f1; color: #fff; }
+  .sd-btn-primary:hover:not(:disabled) { background: #4f46e5; border-color: #4f46e5; }
+  .sd-btn-danger { border-color: rgba(239,68,68,0.4); color: #fca5a5; }
+  .sd-btn-danger:hover:not(:disabled) { background: rgba(239,68,68,0.18); border-color: #ef4444; color: #fff; }
+  .sd-btn[aria-pressed="true"] { background: rgba(99,102,241,0.22); border-color: #6366f1; color: #fff; }
+  .md-body h1, .md-body h2, .md-body h3 { font-family: "Geist", sans-serif; color: #fff; font-weight: 600; margin: 14px 0 6px; }
+  .md-body h1 { font-size: 1.15rem; border-bottom: 1px solid rgba(255,255,255,0.08); padding-bottom: 4px; }
+  .md-body h2 { font-size: 1rem; }
+  .md-body h3 { font-size: 0.9rem; }
+  .md-body p { margin: 6px 0; line-height: 1.55; color: #c7c4d7; font-size: 12.5px; }
+  .md-body ul, .md-body ol { margin: 6px 0 6px 18px; color: #c7c4d7; font-size: 12.5px; list-style: disc; }
+  .md-body code { font-family: "JetBrains Mono", monospace; font-size: 11px; background: #0a0e17; padding: 1px 4px; border-radius: 3px; color: #4cd7f6; }
+  .md-body pre { background: #0a0e17; border: 1px solid rgba(255,255,255,0.08); border-radius: 4px; padding: 10px; overflow-x: auto; margin: 8px 0; }
+  .md-body pre code { background: transparent; padding: 0; color: #dfe2ef; }
+  .md-body a { color: #4cd7f6; text-decoration: underline; }
+  .toast { position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%); z-index: 60; padding: 8px 14px; border-radius: 3px; font-family: "JetBrains Mono", monospace; font-size: 11px; background: #181b25; border: 1px solid rgba(99,102,241,0.5); color: #fff; box-shadow: 0 10px 30px rgba(0,0,0,0.45); }
+  .toast.error { border-color: rgba(239,68,68,0.6); color: #fecaca; }
+</style>
+</head>
+<body class="bg-background text-on-surface antialiased p-4 md:p-5 font-body">
+<div class="mx-auto max-w-[1440px] flex flex-col gap-4">
+
+  <!-- Header & Telemetry -->
+  <div class="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-outline-variant/30 bg-surface-container-low px-4 py-3">
+    <div class="flex flex-wrap items-center gap-3">
+      <span class="font-display font-bold text-white text-base tracking-tight">Llamaccp</span>
+      <span class="rounded-[3px] bg-badge-checkpoint/20 border border-badge-checkpoint/40 px-2 py-0.5 font-mono text-[10px] text-primary uppercase">GGUF Studio</span>
+      <span id="srv-badge" class="inline-flex items-center gap-1.5 rounded-[3px] bg-surface-container-lowest border border-outline-variant/30 px-2.5 py-1 font-mono text-[11px] text-outline">
+        <span id="srv-dot" class="w-2 h-2 rounded-full bg-outline"></span>
+        <span id="srv-label">Checking llama.cpp…</span>
+      </span>
+      <button id="btn-stop-top" class="sd-btn sd-btn-danger hidden" type="button">
+        <span class="material-symbols-outlined text-[15px]">stop_circle</span>Unload
+      </button>
+    </div>
+
+    <div class="flex flex-wrap items-center gap-2">
+      <button id="btn-copy-openai" class="sd-btn" type="button" title="Copy OpenAI base URL">
+        <span class="material-symbols-outlined text-[15px]">content_copy</span>
+        <span id="openai-url-pill">/llamaccp/v1</span>
+      </button>
+      <button id="btn-connect-assistant" class="sd-btn" type="button" disabled>
+        <span class="material-symbols-outlined text-[15px]">bolt</span>Use as Assistant
+      </button>
+      <a href="/api/plugins/llamaccp/page/chat" class="sd-btn sd-btn-primary">
+        <span class="material-symbols-outlined text-[15px]">chat</span>Open Chat UI
+      </a>
+    </div>
+  </div>
+
+  <!-- Download Progress Banner -->
+  <div id="dl-banner" class="hidden rounded-lg border border-badge-sdxl/40 bg-surface-container-low px-4 py-2.5">
+    <div class="flex items-center justify-between gap-2 font-mono text-[11px]">
+      <span id="dl-title" class="text-white truncate">Downloading…</span>
+      <div class="flex items-center gap-3">
+        <span id="dl-stats" class="text-secondary">0%</span>
+        <button id="btn-dl-cancel" type="button" class="sd-btn sd-btn-danger py-0.5 px-2">Cancel</button>
+      </div>
+    </div>
+    <div class="mt-2 h-1.5 w-full rounded bg-surface-container-lowest overflow-hidden">
+      <div id="dl-bar" class="h-full bg-badge-sdxl transition-all" style="width: 0%"></div>
+    </div>
+  </div>
+
+  <!-- Main Workspace -->
+  <div class="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+
+    <!-- Left Column: Index & Browser -->
+    <div class="lg:col-span-5 rounded-lg border border-outline-variant/30 bg-surface-container-low p-3.5 flex flex-col gap-3">
+      <div class="flex items-center justify-between gap-2">
+        <div class="flex gap-1.5">
+          <button id="tab-local" type="button" class="sd-btn" aria-pressed="true">Local Models</button>
+          <button id="tab-hf" type="button" class="sd-btn" aria-pressed="false">HuggingFace Hub</button>
+        </div>
+        <button id="btn-refresh" type="button" class="sd-btn" title="Refresh list">
+          <span class="material-symbols-outlined text-[15px]">refresh</span>
+        </button>
+      </div>
+
+      <form id="search-form" class="flex gap-2">
+        <input id="search-input" type="text" placeholder="Filter local models or search HuggingFace GGUF…" class="flex-1 rounded-[3px] border border-outline-variant/40 bg-surface-container-lowest px-3 py-1.5 font-mono text-xs text-white placeholder:text-outline focus:border-badge-checkpoint focus:outline-none"/>
+        <select id="hf-sort" class="hidden rounded-[3px] border border-outline-variant/40 bg-surface-container-lowest px-2 py-1.5 font-mono text-[11px] text-white focus:border-badge-checkpoint focus:outline-none">
+          <option value="downloads">Downloads</option>
+          <option value="likes">Likes</option>
+          <option value="trendingScore">Trending</option>
+          <option value="lastModified">Recent</option>
+        </select>
+        <button id="btn-search" type="submit" class="sd-btn sd-btn-primary">Search</button>
+      </form>
+
+      <div id="model-list" class="flex flex-col gap-1.5 max-h-[640px] overflow-y-auto pr-1">
+        <div class="py-8 text-center font-mono text-xs text-outline">Loading models…</div>
+      </div>
+    </div>
+
+    <!-- Right Column: Model Card, Download & Load Options -->
+    <div class="lg:col-span-7 flex flex-col gap-4">
+      <div id="detail-empty" class="rounded-lg border border-outline-variant/30 bg-surface-container-low p-8 text-center">
+        <span class="material-symbols-outlined text-3xl text-outline">deployed_code</span>
+        <p class="mt-2 font-display text-sm text-white">Select a model from the index</p>
+        <p class="mt-1 font-mono text-xs text-outline">View its HuggingFace model card, download GGUF quantizations, or load it with llama.cpp.</p>
+      </div>
+
+      <div id="detail-panel" class="hidden flex flex-col gap-4">
+        <!-- Selection Header & Actions -->
+        <div class="rounded-lg border border-outline-variant/30 bg-surface-container-low p-4">
+          <div class="flex flex-wrap items-start justify-between gap-2">
+            <div>
+              <h2 id="det-title" class="font-display text-base font-semibold text-white break-all"></h2>
+              <p id="det-sub" class="mt-0.5 font-mono text-[11px] text-outline"></p>
+            </div>
+            <div id="det-badges" class="flex flex-wrap gap-1.5"></div>
+          </div>
+
+          <!-- Local Model Load Panel -->
+          <div id="local-load-box" class="hidden mt-4 border-t border-outline-variant/20 pt-3">
+            <div class="flex items-center justify-between mb-2">
+              <span class="font-mono text-[11px] uppercase tracking-wider text-white font-semibold">llama.cpp Load Options</span>
+              <button id="btn-delete-local" type="button" class="sd-btn sd-btn-danger py-1 px-2">Delete GGUF</button>
+            </div>
+            <div class="grid grid-cols-2 sm:grid-cols-3 gap-2.5 font-mono text-[11px]">
+              <label class="flex flex-col gap-1">
+                <span class="text-outline text-[10px]">Context (-c)</span>
+                <input id="opt-ctx" type="number" min="256" step="256" value="8192" class="rounded-[3px] border border-outline-variant/40 bg-surface-container-lowest px-2 py-1 text-white"/>
+              </label>
+              <label class="flex flex-col gap-1">
+                <span class="text-outline text-[10px]">GPU Layers (-ngl)</span>
+                <input id="opt-ngl" type="number" min="-1" max="999" value="99" class="rounded-[3px] border border-outline-variant/40 bg-surface-container-lowest px-2 py-1 text-white"/>
+              </label>
+              <label class="flex flex-col gap-1">
+                <span class="text-outline text-[10px]">Threads (-t, 0=auto)</span>
+                <input id="opt-threads" type="number" min="0" max="256" value="0" class="rounded-[3px] border border-outline-variant/40 bg-surface-container-lowest px-2 py-1 text-white"/>
+              </label>
+              <label class="flex flex-col gap-1">
+                <span class="text-outline text-[10px]">Batch (-b)</span>
+                <input id="opt-batch" type="number" min="32" step="64" value="2048" class="rounded-[3px] border border-outline-variant/40 bg-surface-container-lowest px-2 py-1 text-white"/>
+              </label>
+              <label class="flex flex-col gap-1">
+                <span class="text-outline text-[10px]">Micro-batch (-ub)</span>
+                <input id="opt-ubatch" type="number" min="32" step="64" value="512" class="rounded-[3px] border border-outline-variant/40 bg-surface-container-lowest px-2 py-1 text-white"/>
+              </label>
+              <label class="flex flex-col gap-1">
+                <span class="text-outline text-[10px]">Parallel (-np)</span>
+                <input id="opt-parallel" type="number" min="1" max="32" value="1" class="rounded-[3px] border border-outline-variant/40 bg-surface-container-lowest px-2 py-1 text-white"/>
+              </label>
+              <label class="flex flex-col gap-1">
+                <span class="text-outline text-[10px]">Reasoning Format</span>
+                <select id="opt-reasoning" class="rounded-[3px] border border-outline-variant/40 bg-surface-container-lowest px-2 py-1 text-white">
+                  <option value="auto">auto</option>
+                  <option value="deepseek">deepseek</option>
+                  <option value="none">none</option>
+                </select>
+              </label>
+              <label class="flex items-center gap-2 pt-4 cursor-pointer">
+                <input id="opt-fa" type="checkbox" checked class="rounded border-outline-variant bg-surface-container-lowest accent-[#6366f1]"/>
+                <span class="text-outline">Flash Attn (-fa)</span>
+              </label>
+              <label class="flex items-center gap-2 pt-4 cursor-pointer">
+                <input id="opt-jinja" type="checkbox" checked class="rounded border-outline-variant bg-surface-container-lowest accent-[#6366f1]"/>
+                <span class="text-outline">Jinja (--jinja)</span>
+              </label>
+            </div>
+            <div class="mt-2.5 flex flex-col sm:flex-row gap-2">
+              <input id="opt-extra" type="text" placeholder="Extra llama-server flags (e.g. --rope-scaling linear)" class="flex-1 rounded-[3px] border border-outline-variant/40 bg-surface-container-lowest px-2.5 py-1.5 font-mono text-[11px] text-white placeholder:text-outline"/>
+              <button id="btn-load-model" type="button" class="sd-btn sd-btn-primary justify-center">
+                <span class="material-symbols-outlined text-[15px]">play_arrow</span>Load in llama.cpp
+              </button>
+            </div>
+          </div>
+
+          <!-- HuggingFace GGUF Files Panel -->
+          <div id="hf-files-box" class="hidden mt-4 border-t border-outline-variant/20 pt-3">
+            <span class="font-mono text-[11px] uppercase tracking-wider text-white font-semibold block mb-2">Available GGUF Files</span>
+            <div id="hf-files-list" class="flex flex-col gap-1.5 max-h-56 overflow-y-auto pr-1"></div>
+          </div>
+        </div>
+
+        <!-- Model Card -->
+        <div class="rounded-lg border border-outline-variant/30 bg-surface-container-low p-4">
+          <div class="flex items-center justify-between border-b border-outline-variant/20 pb-2 mb-3">
+            <span class="font-mono text-[11px] uppercase tracking-wider text-white font-semibold">Model Card</span>
+            <a id="det-hf-link" href="#" target="_blank" rel="noopener noreferrer" class="hidden font-mono text-[11px] text-secondary hover:underline">View on HuggingFace ↗</a>
+          </div>
+          <div id="det-card" class="md-body max-h-[420px] overflow-y-auto pr-1"></div>
+        </div>
+
+        <!-- Server Logs -->
+        <div class="rounded-lg border border-outline-variant/30 bg-surface-container-low p-3.5">
+          <div class="flex items-center justify-between mb-2">
+            <span class="font-mono text-[11px] uppercase tracking-wider text-white font-semibold">llama-server Logs</span>
+            <button id="btn-logs-refresh" type="button" class="sd-btn py-0.5 px-2">Refresh</button>
+          </div>
+          <pre id="server-logs" class="max-h-40 overflow-y-auto rounded bg-surface-container-lowest p-2.5 font-mono text-[10px] text-outline leading-relaxed">No logs yet.</pre>
+        </div>
+      </div>
+    </div>
+
+  </div>
+</div>
+
+<div id="toast" class="toast hidden" role="status"></div>
+
+<!-- In-page confirm modal -->
+<div id="confirm-modal" class="hidden fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4" role="dialog" aria-modal="true">
+  <div class="w-full max-w-md rounded-lg border border-outline-variant/40 bg-surface-container-low p-4 shadow-xl">
+    <h3 id="confirm-title" class="font-display text-sm font-semibold text-white">Confirm</h3>
+    <p id="confirm-body" class="mt-2 font-mono text-xs text-on-surface-variant"></p>
+    <div class="mt-4 flex justify-end gap-2">
+      <button id="confirm-cancel" type="button" class="sd-btn">Cancel</button>
+      <button id="confirm-ok" type="button" class="sd-btn sd-btn-danger">Confirm</button>
+    </div>
+  </div>
+</div>
+
+<script>
+(() => {
+  let activeTab = 'local';
+  let localModels = [];
+  let hfModels = [];
+  let selectedLocal = null;
+  let selectedHf = null;
+  let dlTimer = 0;
+
+  const $ = (id) => document.getElementById(id);
+  const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+
+  function notify(msg, isErr = false) {
+    const el = $('toast');
+    el.textContent = msg;
+    el.className = isErr ? 'toast error' : 'toast';
+    el.classList.remove('hidden');
+    clearTimeout(el._t);
+    el._t = setTimeout(() => el.classList.add('hidden'), 3500);
+  }
+
+  function confirmModal(title, body) {
+    return new Promise((resolve) => {
+      $('confirm-title').textContent = title;
+      $('confirm-body').textContent = body;
+      $('confirm-modal').classList.remove('hidden');
+      const done = (val) => {
+        $('confirm-modal').classList.add('hidden');
+        $('confirm-ok').onclick = null;
+        $('confirm-cancel').onclick = null;
+        resolve(val);
+      };
+      $('confirm-ok').onclick = () => done(true);
+      $('confirm-cancel').onclick = () => done(false);
+    });
+  }
+
+  function fmtBytes(bytes) {
+    const n = Number(bytes || 0);
+    if (!n) return '0 B';
+    const units = ['B', 'KB', 'MB', 'GB', 'TB'];
+    const i = Math.min(units.length - 1, Math.floor(Math.log(n) / Math.log(1024)));
+    return `${(n / Math.pow(1024, i)).toFixed(i >= 2 ? 2 : 0)} ${units[i]}`;
+  }
+
+  function renderMarkdown(md) {
+    let text = String(md || '').replace(/\r\n/g, '\n');
+    // Strip YAML frontmatter
+    if (text.startsWith('---\n')) {
+      const end = text.indexOf('\n---\n', 4);
+      if (end !== -1) text = text.slice(end + 5);
+    }
+    if (!text.trim()) return '<p class="text-outline">No model card README available.</p>';
+    const codeBlocks = [];
+    text = text.replace(/```([\s\S]*?)```/g, (_, code) => {
+      const idx = codeBlocks.length;
+      codeBlocks.push(`<pre><code>${esc(code.trim())}</code></pre>`);
+      return `\x00CODE${idx}\x00`;
+    });
+    const lines = text.split('\n');
+    const out = [];
+    let inList = false;
+    for (const raw of lines) {
+      const line = raw.trimEnd();
+      if (line.startsWith('\x00CODE')) {
+        if (inList) { out.push('</ul>'); inList = false; }
+        out.push(line);
+        continue;
+      }
+      const h = line.match(/^(#{1,3})\s+(.*)$/);
+      if (h) {
+        if (inList) { out.push('</ul>'); inList = false; }
+        const lvl = h[1].length;
+        out.push(`<h${lvl}>${inlineMd(h[2])}</h${lvl}>`);
+        continue;
+      }
+      const li = line.match(/^\s*[-*]\s+(.*)$/);
+      if (li) {
+        if (!inList) { out.push('<ul>'); inList = true; }
+        out.push(`<li>${inlineMd(li[1])}</li>`);
+        continue;
+      }
+      if (inList) { out.push('</ul>'); inList = false; }
+      if (line.trim()) out.push(`<p>${inlineMd(line)}</p>`);
+    }
+    if (inList) out.push('</ul>');
+    return out.join('\n').replace(/\x00CODE(\d+)\x00/g, (_, i) => codeBlocks[Number(i)] || '');
+  }
+
+  function inlineMd(s) {
+    return esc(s)
+      .replace(/`([^`]+)`/g, '<code>$1</code>')
+      .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
+      .replace(/\[([^\]]+)\]\((https?:\/\/[^)]+)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>');
+  }
+
+  async function apiJson(url, opts = {}) {
+    const res = await fetch(url, { credentials: 'include', ...opts });
+    const data = await res.json();
+    if (!res.ok || data.ok === false) throw new Error(data.error || `HTTP ${res.status}`);
+    return data;
+  }
+
+  async function refreshStatus() {
+    try {
+      const d = await apiJson('/llamaccp/api/status');
+      const srv = d.server || {};
+      const running = Boolean(srv.running);
+      $('srv-dot').className = `w-2 h-2 rounded-full ${running ? (srv.healthy ? 'bg-status-active' : 'bg-status-warning animate-pulse') : 'bg-outline'}`;
+      $('srv-label').textContent = running
+        ? `${srv.model?.name || 'Model'} · :${srv.port}`
+        : (d.llama_server_available ? 'llama.cpp ready · no model loaded' : 'llama-server binary missing');
+      $('btn-stop-top').classList.toggle('hidden', !running);
+      $('btn-connect-assistant').disabled = !running;
+      $('openai-url-pill').textContent = d.openai_endpoints?.external || '/llamaccp/v1';
+
+      if (d.default_options && !window._optsInitialized) {
+        window._optsInitialized = true;
+        const o = d.default_options;
+        $('opt-ctx').value = o.ctx_size ?? 8192;
+        $('opt-ngl').value = o.n_gpu_layers ?? 99;
+        $('opt-threads').value = o.threads ?? 0;
+        $('opt-batch').value = o.batch_size ?? 2048;
+        $('opt-ubatch').value = o.ubatch_size ?? 512;
+        $('opt-parallel').value = o.parallel ?? 1;
+        $('opt-reasoning').value = o.reasoning_format ?? 'auto';
+        $('opt-fa').checked = o.flash_attn !== false;
+        $('opt-jinja').checked = o.jinja !== false;
+        $('opt-extra').value = o.extra_args ?? '';
+      }
+    } catch (e) {
+      $('srv-label').textContent = e.message;
+    }
+  }
+
+  async function refreshLogs() {
+    try {
+      const d = await apiJson('/llamaccp/api/server/logs');
+      $('server-logs').textContent = (d.lines && d.lines.length) ? d.lines.join('\n') : 'No logs yet.';
+    } catch { /* ignore */ }
+  }
+
+  async function loadLocalModels() {
+    try {
+      const d = await apiJson('/llamaccp/api/models/local');
+      localModels = d.models || [];
+      if (activeTab === 'local') renderList();
+    } catch (e) {
+      notify(e.message, true);
+    }
+  }
+
+  async function searchHf(q = '') {
+    if (activeTab === 'hf') {
+      $('model-list').innerHTML = '<div class="py-8 text-center font-mono text-xs text-outline">Searching HuggingFace…</div>';
+    }
+    try {
+      const sort = $('hf-sort').value;
+      const d = await apiJson(`/llamaccp/api/hf/search?q=${encodeURIComponent(q)}&sort=${encodeURIComponent(sort)}&limit=25`);
+      hfModels = d.models || [];
+      if (activeTab === 'hf') renderList();
+    } catch (e) {
+      notify(e.message, true);
+    }
+  }
+
+  function renderList() {
+    const listEl = $('model-list');
+    const q = $('search-input').value.trim().toLowerCase();
+    if (activeTab === 'local') {
+      const rows = localModels.filter((m) => !q || m.rel_path.toLowerCase().includes(q));
+      if (!rows.length) {
+        listEl.innerHTML = '<div class="py-8 text-center font-mono text-xs text-outline">No local GGUF models found. Switch to HuggingFace Hub to download one.</div>';
+        return;
+      }
+      listEl.innerHTML = rows.map((m) => {
+        const active = selectedLocal && selectedLocal.rel_path === m.rel_path;
+        return `<button type="button" data-rel="${esc(m.rel_path)}" class="local-item w-full text-left rounded-[3px] border p-2.5 transition-colors ${active ? 'border-badge-checkpoint bg-badge-checkpoint/15' : 'border-outline-variant/25 bg-surface-container-lowest/70 hover:border-outline-variant/60'}">
+          <div class="flex items-center justify-between gap-2">
+            <span class="font-mono text-xs text-white font-medium truncate">${esc(m.name)}</span>
+            ${m.quant ? `<span class="rounded-[3px] bg-badge-sdxl/20 border border-badge-sdxl/40 px-1.5 py-0.5 font-mono text-[10px] text-secondary">${esc(m.quant)}</span>` : ''}
+          </div>
+          <div class="mt-1 flex items-center justify-between font-mono text-[10px] text-outline">
+            <span class="truncate">${esc(m.repo_id || m.rel_path)}</span>
+            <span>${fmtBytes(m.size)}</span>
+          </div>
+        </button>`;
+      }).join('');
+      listEl.querySelectorAll('.local-item').forEach((btn) => {
+        btn.onclick = () => {
+          const m = localModels.find((x) => x.rel_path === btn.getAttribute('data-rel'));
+          if (m) void selectLocalModel(m);
+        };
+      });
+    } else {
+      if (!hfModels.length) {
+        listEl.innerHTML = '<div class="py-8 text-center font-mono text-xs text-outline">No GGUF repositories matched.</div>';
+        return;
+      }
+      listEl.innerHTML = hfModels.map((m) => {
+        const active = selectedHf && selectedHf.id === m.id;
+        return `<button type="button" data-id="${esc(m.id)}" class="hf-item w-full text-left rounded-[3px] border p-2.5 transition-colors ${active ? 'border-badge-checkpoint bg-badge-checkpoint/15' : 'border-outline-variant/25 bg-surface-container-lowest/70 hover:border-outline-variant/60'}">
+          <div class="font-mono text-xs text-white font-medium truncate">${esc(m.id)}</div>
+          <div class="mt-1 flex items-center gap-3 font-mono text-[10px] text-outline">
+            <span>↓ ${Number(m.downloads || 0).toLocaleString()}</span>
+            <span>♥ ${Number(m.likes || 0).toLocaleString()}</span>
+            ${m.pipeline_tag ? `<span class="text-secondary">${esc(m.pipeline_tag)}</span>` : ''}
+          </div>
+        </button>`;
+      }).join('');
+      listEl.querySelectorAll('.hf-item').forEach((btn) => {
+        btn.onclick = () => {
+          const id = btn.getAttribute('data-id');
+          if (id) void selectHfModel(id);
+        };
+      });
+    }
+  }
+
+  async function selectLocalModel(m) {
+    selectedLocal = m;
+    selectedHf = null;
+    renderList();
+    $('detail-empty').classList.add('hidden');
+    $('detail-panel').classList.remove('hidden');
+    $('local-load-box').classList.remove('hidden');
+    $('hf-files-box').classList.add('hidden');
+    $('det-title').textContent = m.name;
+    $('det-sub').textContent = `${m.rel_path} · ${fmtBytes(m.size)}`;
+    $('det-badges').innerHTML = m.quant ? `<span class="rounded-[3px] bg-badge-sdxl/20 border border-badge-sdxl/40 px-2 py-0.5 font-mono text-[10px] text-secondary">${esc(m.quant)}</span>` : '';
+    $('det-card').innerHTML = '<p class="font-mono text-xs text-outline">Loading model card…</p>';
+    $('det-hf-link').classList.add('hidden');
+
+    try {
+      const card = await apiJson(`/llamaccp/api/models/local/card?path=${encodeURIComponent(m.rel_path)}`);
+      if (card.repo_id) {
+        $('det-hf-link').href = `https://huggingface.co/${card.repo_id}`;
+        $('det-hf-link').classList.remove('hidden');
+      }
+      $('det-card').innerHTML = renderMarkdown(card.readme);
+    } catch (e) {
+      $('det-card').innerHTML = `<p class="font-mono text-xs text-outline">${esc(e.message)}</p>`;
+    }
+  }
+
+  async function selectHfModel(repoId) {
+    selectedLocal = null;
+    selectedHf = { id: repoId };
+    renderList();
+    $('detail-empty').classList.add('hidden');
+    $('detail-panel').classList.remove('hidden');
+    $('local-load-box').classList.add('hidden');
+    $('hf-files-box').classList.remove('hidden');
+    $('det-title').textContent = repoId;
+    $('det-sub').textContent = 'Loading HuggingFace model card…';
+    $('det-badges').innerHTML = '';
+    $('hf-files-list').innerHTML = '<div class="font-mono text-xs text-outline">Loading GGUF files…</div>';
+    $('det-card').innerHTML = '<p class="font-mono text-xs text-outline">Loading model card…</p>';
+    $('det-hf-link').href = `https://huggingface.co/${repoId}`;
+    $('det-hf-link').classList.remove('hidden');
+
+    try {
+      const d = await apiJson(`/llamaccp/api/hf/model/${encodeURIComponent(repoId)}`);
+      selectedHf = d;
+      $('det-sub').textContent = `${d.author} · ↓ ${Number(d.downloads || 0).toLocaleString()} · ♥ ${Number(d.likes || 0).toLocaleString()}`;
+      $('det-badges').innerHTML = (d.tags || []).slice(0, 5).map((t) => `<span class="rounded-[3px] bg-white/5 border border-outline-variant/30 px-1.5 py-0.5 font-mono text-[10px] text-outline">${esc(t)}</span>`).join('');
+      $('det-card').innerHTML = renderMarkdown(d.readme);
+
+      const files = d.files || [];
+      if (!files.length) {
+        $('hf-files-list').innerHTML = '<div class="font-mono text-xs text-outline">No .gguf files found in main branch.</div>';
+      } else {
+        $('hf-files-list').innerHTML = files.map((f) => `
+          <div class="flex items-center justify-between gap-2 rounded-[3px] border border-outline-variant/25 bg-surface-container-lowest px-2.5 py-1.5 font-mono text-[11px]">
+            <div class="min-w-0">
+              <div class="text-white truncate">${esc(f.filename)}</div>
+              <div class="text-[10px] text-outline">${f.quant ? `${esc(f.quant)} · ` : ''}${fmtBytes(f.size)}</div>
+            </div>
+            <button type="button" data-file="${esc(f.filename)}" class="dl-btn sd-btn sd-btn-primary py-1 px-2.5 shrink-0">Download</button>
+          </div>
+        `).join('');
+        $('hf-files-list').querySelectorAll('.dl-btn').forEach((btn) => {
+          btn.onclick = () => void startDownload(d.id, btn.getAttribute('data-file'));
+        });
+      }
+    } catch (e) {
+      notify(e.message, true);
+    }
+  }
+
+  async function startDownload(repoId, filename) {
+    try {
+      await apiJson('/llamaccp/api/hf/download', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ repo_id: repoId, filename }),
+      });
+      notify(`Downloading ${filename}`);
+      pollDownload();
+    } catch (e) {
+      notify(e.message, true);
+    }
+  }
+
+  async function pollDownload() {
+    clearTimeout(dlTimer);
+    try {
+      const d = await apiJson('/llamaccp/api/downloads/status');
+      const banner = $('dl-banner');
+      if (d.active) {
+        banner.classList.remove('hidden');
+        const pct = d.total > 0 ? Math.min(100, Math.round((d.current * 100) / d.total)) : 0;
+        $('dl-title').textContent = `Downloading ${d.repo_id} / ${d.filename}`;
+        $('dl-stats').textContent = `${pct}% · ${fmtBytes(d.current)} / ${fmtBytes(d.total)} (${fmtBytes(d.speed_bps)}/s)`;
+        $('dl-bar').style.width = `${pct}%`;
+        dlTimer = setTimeout(pollDownload, 1000);
+      } else {
+        banner.classList.add('hidden');
+        if (d.state === 'completed') {
+          notify(d.message || 'Download complete');
+          await loadLocalModels();
+        } else if (d.state === 'error') {
+          notify(d.message || d.error || 'Download failed', true);
+        }
+      }
+    } catch { /* ignore */ }
+  }
+
+  $('btn-dl-cancel').onclick = async () => {
+    try {
+      await apiJson('/llamaccp/api/downloads/cancel', { method: 'POST' });
+      notify('Cancelling download…');
+    } catch (e) { notify(e.message, true); }
+  };
+
+  $('btn-load-model').onclick = async () => {
+    if (!selectedLocal) return;
+    const btn = $('btn-load-model');
+    btn.disabled = true;
+    try {
+      const options = {
+        ctx_size: Number($('opt-ctx').value) || 8192,
+        n_gpu_layers: Number($('opt-ngl').value),
+        threads: Number($('opt-threads').value) || 0,
+        batch_size: Number($('opt-batch').value) || 2048,
+        ubatch_size: Number($('opt-ubatch').value) || 512,
+        parallel: Number($('opt-parallel').value) || 1,
+        reasoning_format: $('opt-reasoning').value,
+        flash_attn: $('opt-fa').checked,
+        jinja: $('opt-jinja').checked,
+        extra_args: $('opt-extra').value.trim(),
+      };
+      notify(`Loading ${selectedLocal.name} with llama.cpp…`);
+      await apiJson('/llamaccp/api/server/load', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ model_path: selectedLocal.rel_path, options }),
+      });
+      notify(`Loaded ${selectedLocal.name}`);
+      await refreshStatus();
+      await refreshLogs();
+    } catch (e) {
+      notify(e.message, true);
+      await refreshLogs();
+    } finally {
+      btn.disabled = false;
+    }
+  };
+
+  $('btn-stop-top').onclick = async () => {
+    try {
+      await apiJson('/llamaccp/api/server/stop', { method: 'POST' });
+      notify('Unloaded llama.cpp model');
+      await refreshStatus();
+    } catch (e) { notify(e.message, true); }
+  };
+
+  $('btn-delete-local').onclick = async () => {
+    if (!selectedLocal) return;
+    const ok = await confirmModal('Delete model?', `Delete ${selectedLocal.rel_path} from disk?`);
+    if (!ok) return;
+    try {
+      await apiJson('/llamaccp/api/models/local', {
+        method: 'DELETE',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ path: selectedLocal.rel_path }),
+      });
+      selectedLocal = null;
+      $('detail-panel').classList.add('hidden');
+      $('detail-empty').classList.remove('hidden');
+      notify('Model deleted');
+      await loadLocalModels();
+      await refreshStatus();
+    } catch (e) { notify(e.message, true); }
+  };
+
+  $('btn-copy-openai').onclick = async () => {
+    const url = $('openai-url-pill').textContent;
+    try {
+      await navigator.clipboard.writeText(url);
+      notify(`Copied ${url}`);
+    } catch { notify(url); }
+  };
+
+  $('btn-connect-assistant').onclick = async () => {
+    try {
+      await apiJson('/llamaccp/api/connect-assistant', { method: 'POST' });
+      notify('SDCodex Assistant connected to Llamaccp');
+    } catch (e) { notify(e.message, true); }
+  };
+
+  $('tab-local').onclick = () => {
+    activeTab = 'local';
+    $('tab-local').setAttribute('aria-pressed', 'true');
+    $('tab-hf').setAttribute('aria-pressed', 'false');
+    $('hf-sort').classList.add('hidden');
+    renderList();
+  };
+
+  $('tab-hf').onclick = () => {
+    activeTab = 'hf';
+    $('tab-local').setAttribute('aria-pressed', 'false');
+    $('tab-hf').setAttribute('aria-pressed', 'true');
+    $('hf-sort').classList.remove('hidden');
+    if (!hfModels.length) void searchHf($('search-input').value.trim());
+    else renderList();
+  };
+
+  $('search-form').onsubmit = (e) => {
+    e.preventDefault();
+    if (activeTab === 'hf') void searchHf($('search-input').value.trim());
+    else renderList();
+  };
+  $('hf-sort').onchange = () => { if (activeTab === 'hf') void searchHf($('search-input').value.trim()); };
+  $('btn-refresh').onclick = () => {
+    if (activeTab === 'local') void loadLocalModels();
+    else void searchHf($('search-input').value.trim());
+  };
+  $('btn-logs-refresh').onclick = () => void refreshLogs();
+
+  void refreshStatus();
+  void loadLocalModels();
+  void pollDownload();
+  void refreshLogs();
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,301 @@
+<!DOCTYPE html>
+<html class="dark" lang="en">
+<head>
+<meta charset="utf-8"/>
+<meta content="width=device-width, initial-scale=1.0" name="viewport"/>
+<title>Llamaccp Settings · SDCodex</title>
+<link href="https://fonts.googleapis.com" rel="preconnect"/>
+<link crossorigin="" href="https://fonts.gstatic.com" rel="preconnect"/>
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700;800&family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&display=swap" rel="stylesheet"/>
+<script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+<script>
+tailwind.config = {
+  darkMode: "class",
+  theme: {
+    extend: {
+      colors: {
+        background: "#0f131c",
+        surface: "#0f131c",
+        "surface-container-lowest": "#0a0e17",
+        "surface-container-low": "#181b25",
+        "surface-container": "#1c1f29",
+        "surface-container-high": "#262a34",
+        "surface-container-highest": "#31353f",
+        "badge-checkpoint": "#6366F1",
+        "badge-sdxl": "#06B6D4",
+        primary: "#c0c1ff",
+        secondary: "#4cd7f6",
+        "status-active": "#10B981",
+        "status-warning": "#F59E0B",
+        "status-alert": "#EF4444",
+        "on-surface": "#dfe2ef",
+        "on-surface-variant": "#c7c4d7",
+        outline: "#908fa0",
+        "outline-variant": "#464554"
+      },
+      fontFamily: { display: ["Geist"], body: ["Inter"], mono: ["JetBrains Mono"] }
+    }
+  }
+};
+</script>
+<style>
+  .material-symbols-outlined { font-variation-settings: 'FILL' 0, 'wght' 400, 'GRAD' 0, 'opsz' 20; font-size: 18px; line-height: 1; display: inline-block; vertical-align: middle; }
+  .sd-btn { display: inline-flex; align-items: center; gap: 6px; padding: 6px 12px; border-radius: 3px; font-family: "JetBrains Mono", monospace; font-size: 11px; border: 1px solid rgba(255,255,255,0.12); background: rgba(255,255,255,0.04); color: #dfe2ef; cursor: pointer; transition: all 0.15s; }
+  .sd-btn:hover:not(:disabled) { border-color: rgba(99,102,241,0.6); background: rgba(99,102,241,0.12); color: #fff; }
+  .sd-btn:disabled { opacity: 0.45; cursor: not-allowed; }
+  .sd-btn-primary { background: #6366f1; border-color: #6366f1; color: #fff; }
+  .sd-btn-primary:hover:not(:disabled) { background: #4f46e5; border-color: #4f46e5; }
+  .sd-btn-danger { border-color: rgba(239,68,68,0.4); color: #fca5a5; }
+  .sd-btn-danger:hover:not(:disabled) { background: rgba(239,68,68,0.18); border-color: #ef4444; color: #fff; }
+  .toast { position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%); z-index: 60; padding: 8px 14px; border-radius: 3px; font-family: "JetBrains Mono", monospace; font-size: 11px; background: #181b25; border: 1px solid rgba(99,102,241,0.5); color: #fff; box-shadow: 0 10px 30px rgba(0,0,0,0.45); }
+  .toast.error { border-color: rgba(239,68,68,0.6); color: #fecaca; }
+</style>
+</head>
+<body class="bg-background text-on-surface antialiased p-4 md:p-6 font-body">
+<div class="mx-auto max-w-4xl flex flex-col gap-5">
+
+  <!-- Header -->
+  <div class="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-outline-variant/30 bg-surface-container-low px-4 py-3">
+    <div class="flex items-center gap-3">
+      <span class="font-display font-bold text-white text-base tracking-tight">Llamaccp Settings</span>
+      <span id="bin-badge" class="rounded-[3px] border border-outline-variant/40 bg-surface-container-lowest px-2 py-0.5 font-mono text-[10px] text-outline">Checking binary…</span>
+    </div>
+    <div class="flex items-center gap-2">
+      <a href="/api/plugins/llamaccp/page/models" class="sd-btn">Models</a>
+      <a href="/api/plugins/llamaccp/page/chat" class="sd-btn">Chat</a>
+      <button id="btn-save" type="button" class="sd-btn sd-btn-primary">
+        <span class="material-symbols-outlined text-[15px]">save</span>Save Settings
+      </button>
+    </div>
+  </div>
+
+  <!-- llama.cpp Binary & Directories -->
+  <section class="rounded-lg border border-outline-variant/30 bg-surface-container-low p-4 flex flex-col gap-3">
+    <h2 class="font-mono text-xs uppercase tracking-wider text-white font-semibold">llama.cpp Runtime &amp; Storage</h2>
+    <label class="flex flex-col gap-1 font-mono text-[11px]">
+      <span class="text-outline text-[10px]">llama-server Binary Path (leave blank for auto-detect)</span>
+      <input id="cfg-bin" type="text" placeholder="/home/naked/ai/llama.cpp/build/bin/llama-server" class="rounded-[3px] border border-outline-variant/40 bg-surface-container-lowest px-3 py-1.5 text-white placeholder:text-outline focus:border-badge-checkpoint focus:outline-none"/>
+      <span id="cfg-resolved-bin" class="text-[10px] text-outline">Resolved: —</span>
+    </label>
+    <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 font-mono text-[11px]">
+      <div class="rounded-[3px] border border-outline-variant/25 bg-surface-container-lowest p-2.5">
+        <div class="text-[10px] text-outline">Models Directory (LLAMACPP_MODELS)</div>
+        <div id="cfg-models-dir" class="mt-0.5 text-white break-all">—</div>
+      </div>
+      <div class="rounded-[3px] border border-outline-variant/25 bg-surface-container-lowest p-2.5">
+        <div class="text-[10px] text-outline">Config Directory (LLAMACPP_CONFIG)</div>
+        <div id="cfg-config-dir" class="mt-0.5 text-white break-all">—</div>
+      </div>
+    </div>
+  </section>
+
+  <!-- OpenAI Endpoint & Auth -->
+  <section class="rounded-lg border border-outline-variant/30 bg-surface-container-low p-4 flex flex-col gap-3">
+    <h2 class="font-mono text-xs uppercase tracking-wider text-white font-semibold">OpenAI-Compatible API Endpoint</h2>
+    <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 font-mono text-[11px]">
+      <div class="rounded-[3px] border border-outline-variant/25 bg-surface-container-lowest p-2.5 flex items-center justify-between gap-2">
+        <div class="min-w-0">
+          <div class="text-[10px] text-outline">External Base URL</div>
+          <div id="ep-external" class="mt-0.5 text-secondary truncate">/llamaccp/v1</div>
+        </div>
+        <button id="copy-ext" type="button" class="sd-btn py-1 px-2 shrink-0">Copy</button>
+      </div>
+      <div class="rounded-[3px] border border-outline-variant/25 bg-surface-container-lowest p-2.5 flex items-center justify-between gap-2">
+        <div class="min-w-0">
+          <div class="text-[10px] text-outline">Internal Base URL (Core / Plugins)</div>
+          <div id="ep-internal" class="mt-0.5 text-primary truncate">http://127.0.0.1:5000/llamaccp/v1</div>
+        </div>
+        <button id="copy-int" type="button" class="sd-btn py-1 px-2 shrink-0">Copy</button>
+      </div>
+    </div>
+
+    <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 font-mono text-[11px]">
+      <div class="flex flex-col gap-1">
+        <div class="flex items-center justify-between">
+          <span class="text-outline text-[10px]">External API Key (optional)</span>
+          <span id="api-key-status" class="text-[10px] text-outline">Not set</span>
+        </div>
+        <div class="flex gap-1.5">
+          <input id="cfg-api-key" type="password" placeholder="Enter new key to set/replace…" class="flex-1 rounded-[3px] border border-outline-variant/40 bg-surface-container-lowest px-2.5 py-1.5 text-white placeholder:text-outline"/>
+          <button id="btn-clear-api-key" type="button" class="sd-btn sd-btn-danger py-1 px-2">Clear</button>
+        </div>
+      </div>
+
+      <div class="flex flex-col gap-1">
+        <div class="flex items-center justify-between">
+          <span class="text-outline text-[10px]">HuggingFace Token (optional, for gated models)</span>
+          <span id="hf-token-status" class="text-[10px] text-outline">Not set</span>
+        </div>
+        <div class="flex gap-1.5">
+          <input id="cfg-hf-token" type="password" placeholder="hf_…" class="flex-1 rounded-[3px] border border-outline-variant/40 bg-surface-container-lowest px-2.5 py-1.5 text-white placeholder:text-outline"/>
+          <button id="btn-clear-hf-token" type="button" class="sd-btn sd-btn-danger py-1 px-2">Clear</button>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Default llama.cpp Load Options -->
+  <section class="rounded-lg border border-outline-variant/30 bg-surface-container-low p-4 flex flex-col gap-3">
+    <h2 class="font-mono text-xs uppercase tracking-wider text-white font-semibold">Default Model Load Options</h2>
+    <div class="grid grid-cols-2 sm:grid-cols-3 gap-3 font-mono text-[11px]">
+      <label class="flex flex-col gap-1">
+        <span class="text-outline text-[10px]">Context (-c)</span>
+        <input id="opt-ctx" type="number" min="256" step="256" class="rounded-[3px] border border-outline-variant/40 bg-surface-container-lowest px-2 py-1.5 text-white"/>
+      </label>
+      <label class="flex flex-col gap-1">
+        <span class="text-outline text-[10px]">GPU Layers (-ngl)</span>
+        <input id="opt-ngl" type="number" min="-1" max="999" class="rounded-[3px] border border-outline-variant/40 bg-surface-container-lowest px-2 py-1.5 text-white"/>
+      </label>
+      <label class="flex flex-col gap-1">
+        <span class="text-outline text-[10px]">Threads (-t, 0=auto)</span>
+        <input id="opt-threads" type="number" min="0" max="256" class="rounded-[3px] border border-outline-variant/40 bg-surface-container-lowest px-2 py-1.5 text-white"/>
+      </label>
+      <label class="flex flex-col gap-1">
+        <span class="text-outline text-[10px]">Batch (-b)</span>
+        <input id="opt-batch" type="number" min="32" step="64" class="rounded-[3px] border border-outline-variant/40 bg-surface-container-lowest px-2 py-1.5 text-white"/>
+      </label>
+      <label class="flex flex-col gap-1">
+        <span class="text-outline text-[10px]">Micro-batch (-ub)</span>
+        <input id="opt-ubatch" type="number" min="32" step="64" class="rounded-[3px] border border-outline-variant/40 bg-surface-container-lowest px-2 py-1.5 text-white"/>
+      </label>
+      <label class="flex flex-col gap-1">
+        <span class="text-outline text-[10px]">Parallel (-np)</span>
+        <input id="opt-parallel" type="number" min="1" max="32" class="rounded-[3px] border border-outline-variant/40 bg-surface-container-lowest px-2 py-1.5 text-white"/>
+      </label>
+      <label class="flex flex-col gap-1">
+        <span class="text-outline text-[10px]">Reasoning Format</span>
+        <select id="opt-reasoning" class="rounded-[3px] border border-outline-variant/40 bg-surface-container-lowest px-2 py-1.5 text-white">
+          <option value="auto">auto</option>
+          <option value="deepseek">deepseek</option>
+          <option value="none">none</option>
+        </select>
+      </label>
+      <label class="flex items-center gap-2 pt-4 cursor-pointer">
+        <input id="opt-fa" type="checkbox" class="rounded border-outline-variant bg-surface-container-lowest accent-[#6366f1]"/>
+        <span class="text-outline">Flash Attn (-fa)</span>
+      </label>
+      <label class="flex items-center gap-2 pt-4 cursor-pointer">
+        <input id="opt-jinja" type="checkbox" class="rounded border-outline-variant bg-surface-container-lowest accent-[#6366f1]"/>
+        <span class="text-outline">Jinja (--jinja)</span>
+      </label>
+    </div>
+    <label class="flex flex-col gap-1 font-mono text-[11px]">
+      <span class="text-outline text-[10px]">Extra CLI Flags</span>
+      <input id="opt-extra" type="text" placeholder="--rope-scaling linear" class="rounded-[3px] border border-outline-variant/40 bg-surface-container-lowest px-3 py-1.5 text-white placeholder:text-outline"/>
+    </label>
+  </section>
+
+</div>
+
+<div id="toast" class="toast hidden" role="status"></div>
+
+<script>
+(() => {
+  const $ = (id) => document.getElementById(id);
+
+  function notify(msg, isErr = false) {
+    const el = $('toast');
+    el.textContent = msg;
+    el.className = isErr ? 'toast error' : 'toast';
+    el.classList.remove('hidden');
+    clearTimeout(el._t);
+    el._t = setTimeout(() => el.classList.add('hidden'), 3200);
+  }
+
+  async function apiJson(url, opts = {}) {
+    const res = await fetch(url, { credentials: 'include', ...opts });
+    const data = await res.json();
+    if (!res.ok || data.ok === false) throw new Error(data.error || `HTTP ${res.status}`);
+    return data;
+  }
+
+  function applySettings(d) {
+    $('cfg-bin').value = d.llama_server_bin || '';
+    $('cfg-resolved-bin').textContent = d.resolved_llama_server_bin
+      ? `Resolved: ${d.resolved_llama_server_bin}`
+      : 'Resolved: Not found in PATH or default locations';
+    $('bin-badge').textContent = d.resolved_llama_server_bin ? 'llama-server ready' : 'binary missing';
+    $('bin-badge').className = `rounded-[3px] border px-2 py-0.5 font-mono text-[10px] ${d.resolved_llama_server_bin ? 'border-status-active/50 bg-status-active/15 text-emerald-300' : 'border-status-alert/50 bg-status-alert/15 text-red-300'}`;
+
+    if (d.models_dir) $('cfg-models-dir').textContent = d.models_dir;
+    if (d.config_dir) $('cfg-config-dir').textContent = d.config_dir;
+    if (d.openai_endpoints) {
+      $('ep-external').textContent = d.openai_endpoints.external;
+      $('ep-internal').textContent = d.openai_endpoints.internal;
+    }
+    $('api-key-status').textContent = d.api_key_set ? 'Configured' : 'Not set (open)';
+    $('hf-token-status').textContent = d.hf_token_set ? 'Configured' : 'Not set';
+
+    const o = d.default_options || {};
+    $('opt-ctx').value = o.ctx_size ?? 8192;
+    $('opt-ngl').value = o.n_gpu_layers ?? 99;
+    $('opt-threads').value = o.threads ?? 0;
+    $('opt-batch').value = o.batch_size ?? 2048;
+    $('opt-ubatch').value = o.ubatch_size ?? 512;
+    $('opt-parallel').value = o.parallel ?? 1;
+    $('opt-reasoning').value = o.reasoning_format ?? 'auto';
+    $('opt-fa').checked = o.flash_attn !== false;
+    $('opt-jinja').checked = o.jinja !== false;
+    $('opt-extra').value = o.extra_args ?? '';
+  }
+
+  async function loadSettings() {
+    try {
+      const d = await apiJson('/llamaccp/api/settings');
+      applySettings(d);
+    } catch (e) { notify(e.message, true); }
+  }
+
+  async function save(extra = {}) {
+    const payload = {
+      llama_server_bin: $('cfg-bin').value.trim(),
+      default_options: {
+        ctx_size: Number($('opt-ctx').value) || 8192,
+        n_gpu_layers: Number($('opt-ngl').value),
+        threads: Number($('opt-threads').value) || 0,
+        batch_size: Number($('opt-batch').value) || 2048,
+        ubatch_size: Number($('opt-ubatch').value) || 512,
+        parallel: Number($('opt-parallel').value) || 1,
+        reasoning_format: $('opt-reasoning').value,
+        flash_attn: $('opt-fa').checked,
+        jinja: $('opt-jinja').checked,
+        extra_args: $('opt-extra').value.trim(),
+      },
+      ...extra,
+    };
+    const apiKey = $('cfg-api-key').value.trim();
+    const hfTok = $('cfg-hf-token').value.trim();
+    if (apiKey && !extra.clear_api_key) payload.api_key = apiKey;
+    if (hfTok && !extra.clear_hf_token) payload.hf_token = hfTok;
+
+    try {
+      const d = await apiJson('/llamaccp/api/settings', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      $('cfg-api-key').value = '';
+      $('cfg-hf-token').value = '';
+      applySettings(d);
+      notify('Settings saved');
+    } catch (e) { notify(e.message, true); }
+  }
+
+  $('btn-save').onclick = () => void save();
+  $('btn-clear-api-key').onclick = () => void save({ clear_api_key: true });
+  $('btn-clear-hf-token').onclick = () => void save({ clear_hf_token: true });
+  $('copy-ext').onclick = async () => {
+    const t = $('ep-external').textContent;
+    try { await navigator.clipboard.writeText(t); notify(`Copied ${t}`); } catch { notify(t); }
+  };
+  $('copy-int').onclick = async () => {
+    const t = $('ep-internal').textContent;
+    try { await navigator.clipboard.writeText(t); notify(`Copied ${t}`); } catch { notify(t); }
+  };
+
+  void loadSettings();
+})();
+</script>
+</body>
+</html>

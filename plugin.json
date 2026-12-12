@@ -1,0 +1,72 @@
+{
+  "id": "llamaccp",
+  "name": "llamaccp",
+  "version": "1.0.0",
+  "description": "Index, browse, and download HuggingFace GGUF models with model cards, run llama.cpp (llama-server) with configurable options, chat in a themed llama.cpp UI, and expose an internal/external OpenAI-compatible API.",
+  "author": "LainStable",
+  "repository": "https://github.com/LainStable/SDCodex-Llamaccp",
+  "icon": "fa-solid fa-cubes",
+  "entry_page": "models",
+  "nav_items": [
+    {
+      "label": "Models",
+      "icon": "fa-solid fa-cubes",
+      "page": "models"
+    },
+    {
+      "label": "Chat",
+      "icon": "fa-solid fa-list-alt",
+      "page": "chat"
+    }
+  ],
+  "settings": [
+    {
+      "label": "Llamaccp",
+      "page": "settings"
+    }
+  ],
+  "volumes": [
+    {
+      "env_var": "LLAMACPP_MODELS",
+      "host_path": "./llamaccp_models",
+      "container_path": "/data/llamaccp_models",
+      "description": "Directory where GGUF models and HuggingFace model card sidecars are stored"
+    },
+    {
+      "env_var": "LLAMACPP_CONFIG",
+      "host_path": "./llamaccp_config",
+      "container_path": "/data/llamaccp_config",
+      "description": "Directory for Llamaccp server settings and API key configuration"
+    }
+  ],
+  "entrypoint": "plugin:init_plugin",
+  "task_status": {
+    "label": "Llamaccp",
+    "path": "/llamaccp/api/task",
+    "page": "models",
+    "actions": {
+      "stop": "/llamaccp/api/downloads/cancel"
+    }
+  },
+  "assistant_actions": [
+    {
+      "name": "server_status",
+      "description": "Report loaded llama.cpp model, server state, and OpenAI endpoint URL.",
+      "method": "GET",
+      "path": "/llamaccp/api/status"
+    },
+    {
+      "name": "list_local_models",
+      "description": "List indexed local GGUF models available to load.",
+      "method": "GET",
+      "path": "/llamaccp/api/models/local"
+    },
+    {
+      "name": "unload_model",
+      "description": "Stop the running llama-server process and unload the active model.",
+      "method": "POST",
+      "path": "/llamaccp/api/server/stop",
+      "confirm": true
+    }
+  ]
+}

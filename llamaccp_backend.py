@@ -1,0 +1,986 @@
+"""SDCodex-Llamaccp backend: HuggingFace GGUF indexer/downloader, llama.cpp process manager, and OpenAI API proxy."""
+
+from __future__ import annotations
+
+import atexit
+import collections
+import hmac
+import json
+import logging
+import os
+import re
+import shlex
+import shutil
+import socket
+import subprocess
+import threading
+import time
+from urllib.parse import quote
+
+import requests
+from flask import Blueprint, Response, jsonify, request, stream_with_context
+
+llamaccp_api = Blueprint("llamaccp_api", __name__, url_prefix="/llamaccp/api")
+llamaccp_openai = Blueprint("llamaccp_openai", __name__, url_prefix="/llamaccp/v1")
+logger = logging.getLogger(__name__)
+
+HF_ENDPOINT = os.environ.get("HF_ENDPOINT", "https://huggingface.co").rstrip("/")
+_SPLIT_SHARD_RE = re.compile(r"^(?P<stem>.+)-(?P<part>\d{5})-of-(?P<total>\d{5})\.gguf$", re.IGNORECASE)
+_QUANT_RE = re.compile(r"(?:^|[._-])((?:IQ|Q)\d+_[A-Z0-9_]+|F16|F32|BF16|Q8_0|Q4_0|Q4_1|Q5_0|Q5_1)(?:[._-]|$)", re.IGNORECASE)
+
+_server_lock = threading.Lock()
+_server_proc: subprocess.Popen | None = None
+_server_port: int | None = None
+_server_model: dict | None = None
+_server_options: dict = {}
+_server_started_at: float = 0.0
+_server_logs: collections.deque[str] = collections.deque(maxlen=400)
+
+_dl_lock = threading.Lock()
+_dl_cancel = threading.Event()
+_dl_state: dict = {
+    "active": False,
+    "state": "idle",
+    "repo_id": "",
+    "filename": "",
+    "current": 0,
+    "total": 0,
+    "speed_bps": 0,
+    "detail": "",
+    "message": "",
+    "started_at": 0.0,
+    "error": "",
+}
+
+DEFAULT_OPTIONS = {
+    "ctx_size": 8192,
+    "n_gpu_layers": 99,
+    "threads": 0,
+    "batch_size": 2048,
+    "ubatch_size": 512,
+    "parallel": 1,
+    "flash_attn": True,
+    "jinja": True,
+    "reasoning_format": "auto",
+    "extra_args": "",
+}
+
+
+def _core_session_missing() -> bool:
+    try:
+        from sdcodex import auth as core_auth
+    except Exception:
+        return False
+    try:
+        return core_auth.current_user() is None
+    except Exception:
+        return True
+
+
+def _core_is_admin() -> bool:
+    try:
+        from sdcodex import auth as core_auth
+        user = core_auth.current_user()
+        return bool(user and getattr(user, "is_admin", False))
+    except Exception:
+        return True
+
+
+@llamaccp_api.before_request
+def _api_auth_guard():
+    if _core_session_missing():
+        return jsonify({"error": "unauthorized"}), 401
+    return None
+
+
+@llamaccp_openai.before_request
+def _openai_auth_guard():
+    if request.method == "OPTIONS":
+        return None
+    # Logged-in SDCodex browser sessions (Chat page) are always allowed.
+    if not _core_session_missing():
+        return None
+    cfg = load_settings()
+    expected = (cfg.get("api_key") or os.environ.get("LLAMACPP_API_KEY") or "").strip()
+    if not expected:
+        return None
+    auth_hdr = request.headers.get("Authorization", "")
+    token = ""
+    if auth_hdr.lower().startswith("bearer "):
+        token = auth_hdr[7:].strip()
+    elif request.headers.get("x-api-key"):
+        token = request.headers.get("x-api-key", "").strip()
+    if token and hmac.compare_digest(token, expected):
+        return None
+    return jsonify({
+        "error": {
+            "message": "Invalid or missing API key",
+            "type": "invalid_request_error",
+            "code": "invalid_api_key",
+        }
+    }), 401
+
+
+def _plugin_dir() -> str:
+    return os.path.dirname(os.path.abspath(__file__))
+
+
+def _workspace_root() -> str:
+    cur = _plugin_dir()
+    for _ in range(5):
+        if os.path.isdir(os.path.join(cur, "plugins")) and os.path.isdir(os.path.join(cur, "backend")):
+            return cur
+        parent = os.path.dirname(cur)
+        if parent == cur:
+            break
+        cur = parent
+    return os.path.abspath(os.path.join(_plugin_dir(), "..", ".."))
+
+
+def _resolve_storage_dir(env_var: str, folder_name: str) -> str:
+    cand = os.environ.get(env_var)
+    if not cand:
+        if os.path.isdir("/data") and os.access("/data", os.W_OK):
+            cand = f"/data/{folder_name}"
+        else:
+            cand = os.path.join(_workspace_root(), folder_name)
+    try:
+        os.makedirs(cand, exist_ok=True)
+    except PermissionError:
+        cand = os.path.join(_workspace_root(), folder_name)
+        os.makedirs(cand, exist_ok=True)
+    return os.path.abspath(cand)
+
+
+def get_models_dir() -> str:
+    return _resolve_storage_dir("LLAMACPP_MODELS", "llamaccp_models")
+
+
+def get_config_dir() -> str:
+    return _resolve_storage_dir("LLAMACPP_CONFIG", "llamaccp_config")
+
+
+def _settings_file() -> str:
+    return os.path.join(get_config_dir(), "settings.json")
+
+
+def load_settings() -> dict:
+    cfg = {
+        "llama_server_bin": "",
+        "api_key": "",
+        "hf_token": "",
+        "default_options": dict(DEFAULT_OPTIONS),
+    }
+    path = _settings_file()
+    if os.path.isfile(path):
+        try:
+            with open(path, encoding="utf-8") as f:
+                raw = json.load(f)
+            if isinstance(raw, dict):
+                cfg.update({k: v for k, v in raw.items() if k != "default_options"})
+                if isinstance(raw.get("default_options"), dict):
+                    cfg["default_options"] = {**DEFAULT_OPTIONS, **raw["default_options"]}
+        except Exception:
+            pass
+    return cfg
+
+
+def save_settings(updates: dict) -> dict:
+    cfg = load_settings()
+    for key in ("llama_server_bin", "api_key", "hf_token"):
+        if key in updates:
+            cfg[key] = str(updates.get(key) or "").strip()
+    if isinstance(updates.get("default_options"), dict):
+        cfg["default_options"] = {**cfg["default_options"], **updates["default_options"]}
+    with open(_settings_file(), "w", encoding="utf-8") as f:
+        json.dump(cfg, f, indent=2)
+    return cfg
+
+
+def resolve_llama_server_bin(cfg: dict | None = None) -> str:
+    cfg = cfg or load_settings()
+    candidates = [
+        cfg.get("llama_server_bin", ""),
+        os.environ.get("LLAMACPP_BIN", ""),
+        shutil.which("llama-server") or "",
+        "/home/naked/ai/llama.cpp/build/bin/llama-server",
+        "/usr/local/bin/llama-server",
+        "/opt/llama.cpp/build/bin/llama-server",
+        "/usr/bin/llama-server",
+    ]
+    for c in candidates:
+        c = (c or "").strip()
+        if c and os.path.isfile(c) and os.access(c, os.X_OK):
+            return c
+    return ""
+
+
+def _hf_headers(cfg: dict | None = None) -> dict[str, str]:
+    cfg = cfg or load_settings()
+    token = (cfg.get("hf_token") or os.environ.get("HF_TOKEN") or "").strip()
+    headers = {"User-Agent": "SDCodex-Llamaccp/1.0"}
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    return headers
+
+
+def _extract_quant(filename: str) -> str:
+    m = _QUANT_RE.search(filename)
+    return m.group(1).upper() if m else ""
+
+
+def _read_sidecar_card(model_abs_path: str) -> dict | None:
+    folder = os.path.dirname(model_abs_path)
+    stem = os.path.splitext(model_abs_path)[0]
+    for cand in (f"{stem}.llamaccp.json", os.path.join(folder, "llamaccp-card.json")):
+        if os.path.isfile(cand):
+            try:
+                with open(cand, encoding="utf-8") as f:
+                    data = json.load(f)
+                if isinstance(data, dict):
+                    return data
+            except Exception:
+                pass
+    return None
+
+
+def _list_local_models() -> list[dict]:
+    root = get_models_dir()
+    items = []
+    shard_sizes: dict[tuple[str, str], int] = {}
+    all_gguf: list[str] = []
+
+    for dirpath, _, filenames in os.walk(root):
+        for fname in sorted(filenames):
+            if fname.lower().endswith(".gguf"):
+                full = os.path.join(dirpath, fname)
+                all_gguf.append(full)
+                m = _SPLIT_SHARD_RE.match(fname)
+                if m:
+                    key = (dirpath, m.group("stem").lower())
+                    try:
+                        shard_sizes[key] = shard_sizes.get(key, 0) + os.path.getsize(full)
+                    except OSError:
+                        pass
+
+    for full in sorted(all_gguf):
+        fname = os.path.basename(full)
+        dirpath = os.path.dirname(full)
+        m = _SPLIT_SHARD_RE.match(fname)
+        total_size = None
+        if m:
+            if int(m.group("part")) != 1:
+                continue
+            total_size = shard_sizes.get((dirpath, m.group("stem").lower()))
+
+        try:
+            st = os.stat(full)
+        except OSError:
+            continue
+        rel = os.path.relpath(full, root).replace("\\", "/")
+        card = _read_sidecar_card(full) or {}
+        items.append({
+            "name": fname,
+            "rel_path": rel,
+            "size": total_size if total_size is not None else st.st_size,
+            "mtime": st.st_mtime,
+            "quant": _extract_quant(fname),
+            "repo_id": card.get("repo_id", ""),
+            "has_card": bool(card.get("readme") or card.get("repo_id")),
+            "sharded": bool(m),
+        })
+    return items
+
+
+def _pick_free_port() -> int:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        s.bind(("127.0.0.1", 0))
+        return int(s.getsockname()[1])
+
+
+def _stop_server_process() -> None:
+    global _server_proc, _server_port, _server_model, _server_started_at
+    with _server_lock:
+        proc = _server_proc
+        _server_proc = None
+        _server_port = None
+        _server_model = None
+        _server_started_at = 0.0
+    if proc is not None and proc.poll() is None:
+        try:
+            proc.terminate()
+            proc.wait(timeout=8)
+        except Exception:
+            try:
+                proc.kill()
+                proc.wait(timeout=3)
+            except Exception:
+                pass
+
+
+atexit.register(_stop_server_process)
+
+
+def _stream_process_logs(proc: subprocess.Popen) -> None:
+    stream = proc.stdout
+    if stream is None:
+        return
+    try:
+        for raw_line in iter(stream.readline, ""):
+            line = raw_line.rstrip("\r\n")
+            if line:
+                _server_logs.append(line)
+    except Exception:
+        pass
+
+
+def _server_health_snapshot() -> dict:
+    with _server_lock:
+        proc = _server_proc
+        port = _server_port
+        model = dict(_server_model) if _server_model else None
+        options = dict(_server_options)
+        started_at = _server_started_at
+
+    running = proc is not None and proc.poll() is None and port is not None
+    healthy = False
+    if running and port is not None:
+        try:
+            r = requests.get(f"http://127.0.0.1:{port}/health", timeout=1.5)
+            healthy = r.status_code == 200
+        except Exception:
+            healthy = False
+
+    return {
+        "running": running,
+        "healthy": healthy,
+        "pid": proc.pid if running and proc else None,
+        "port": port if running else None,
+        "model": model if running else None,
+        "options": options if running else {},
+        "started_at": started_at if running else 0.0,
+    }
+
+
+def _openai_base_urls() -> dict:
+    origin = request.host_url.rstrip("/") if request else ""
+    return {
+        "external": f"{origin}/llamaccp/v1" if origin else "/llamaccp/v1",
+        "internal": "http://127.0.0.1:5000/llamaccp/v1",
+        "relative": "/llamaccp/v1",
+    }
+
+
+# --------------------------------------------------------------------------- #
+#  Status, Task & Settings
+# --------------------------------------------------------------------------- #
+
+@llamaccp_api.get("/status")
+def api_status():
+    cfg = load_settings()
+    bin_path = resolve_llama_server_bin(cfg)
+    srv = _server_health_snapshot()
+    return jsonify({
+        "ok": True,
+        "models_dir": get_models_dir(),
+        "config_dir": get_config_dir(),
+        "llama_server_bin": bin_path,
+        "llama_server_available": bool(bin_path),
+        "api_key_set": bool((cfg.get("api_key") or os.environ.get("LLAMACPP_API_KEY") or "").strip()),
+        "hf_token_set": bool((cfg.get("hf_token") or os.environ.get("HF_TOKEN") or "").strip()),
+        "default_options": cfg.get("default_options", DEFAULT_OPTIONS),
+        "openai_endpoints": _openai_base_urls(),
+        "server": srv,
+    })
+
+
+@llamaccp_api.get("/task")
+def api_task_status():
+    with _dl_lock:
+        dl = dict(_dl_state)
+    total = dl["total"] or 0
+    current = dl["current"] or 0
+    pct = f" ({int(current * 100 / total)}%)" if total > 0 else ""
+    return jsonify({
+        "active": bool(dl["active"]),
+        "state": dl["state"],
+        "current": current,
+        "total": total,
+        "detail": f"{dl['filename']}{pct}" if dl["filename"] else dl["detail"],
+        "message": dl["message"],
+        "started_at": dl["started_at"],
+    })
+
+
+@llamaccp_api.get("/settings")
+def api_get_settings():
+    cfg = load_settings()
+    return jsonify({
+        "ok": True,
+        "models_dir": get_models_dir(),
+        "config_dir": get_config_dir(),
+        "llama_server_bin": cfg.get("llama_server_bin", ""),
+        "resolved_llama_server_bin": resolve_llama_server_bin(cfg),
+        "api_key_set": bool(cfg.get("api_key")),
+        "hf_token_set": bool(cfg.get("hf_token")),
+        "default_options": cfg.get("default_options", DEFAULT_OPTIONS),
+        "openai_endpoints": _openai_base_urls(),
+    })
+
+
+@llamaccp_api.put("/settings")
+def api_put_settings():
+    data = request.get_json(silent=True) or {}
+    updates = {}
+    if "llama_server_bin" in data:
+        updates["llama_server_bin"] = data["llama_server_bin"]
+    if data.get("clear_api_key"):
+        updates["api_key"] = ""
+    elif "api_key" in data and str(data["api_key"]).strip():
+        updates["api_key"] = data["api_key"]
+    if data.get("clear_hf_token"):
+        updates["hf_token"] = ""
+    elif "hf_token" in data and str(data["hf_token"]).strip():
+        updates["hf_token"] = data["hf_token"]
+    if isinstance(data.get("default_options"), dict):
+        updates["default_options"] = data["default_options"]
+    cfg = save_settings(updates)
+    return jsonify({
+        "ok": True,
+        "llama_server_bin": cfg.get("llama_server_bin", ""),
+        "resolved_llama_server_bin": resolve_llama_server_bin(cfg),
+        "api_key_set": bool(cfg.get("api_key")),
+        "hf_token_set": bool(cfg.get("hf_token")),
+        "default_options": cfg.get("default_options", DEFAULT_OPTIONS),
+    })
+
+
+@llamaccp_api.post("/connect-assistant")
+def api_connect_assistant():
+    if not _core_is_admin():
+        return jsonify({"ok": False, "error": "Administrator privileges required"}), 403
+    srv = _server_health_snapshot()
+    model_name = (srv.get("model") or {}).get("name") or ""
+    if not model_name:
+        return jsonify({"ok": False, "error": "Load a model first before connecting the assistant"}), 400
+    try:
+        from sdcodex import assistant as core_assistant
+        cfg = load_settings()
+        payload = {
+            "baseUrl": "http://127.0.0.1:5000/llamaccp/v1",
+            "model": model_name,
+        }
+        api_key = (cfg.get("api_key") or os.environ.get("LLAMACPP_API_KEY") or "").strip()
+        if api_key:
+            payload["apiKey"] = api_key
+        saved = core_assistant.save_assistant_settings(payload, clear_key=not bool(api_key))
+        return jsonify({"ok": True, "assistant": saved})
+    except Exception as exc:
+        return jsonify({"ok": False, "error": str(exc)}), 500
+
+
+# --------------------------------------------------------------------------- #
+#  Local Models & Model Cards
+# --------------------------------------------------------------------------- #
+
+@llamaccp_api.get("/models/local")
+def api_local_models():
+    return jsonify({
+        "ok": True,
+        "models_dir": get_models_dir(),
+        "models": _list_local_models(),
+    })
+
+
+@llamaccp_api.get("/models/local/card")
+def api_local_model_card():
+    rel = (request.args.get("path") or "").strip()
+    if not rel:
+        return jsonify({"ok": False, "error": "path is required"}), 400
+    root = os.path.realpath(get_models_dir())
+    full = os.path.realpath(os.path.join(root, rel))
+    if os.path.commonpath((root, full)) != root or not os.path.isfile(full):
+        return jsonify({"ok": False, "error": "Model file not found"}), 404
+    card = _read_sidecar_card(full) or {}
+    repo_id = card.get("repo_id", "")
+    readme = card.get("readme", "")
+    if repo_id and not readme:
+        try:
+            r = requests.get(f"{HF_ENDPOINT}/{repo_id}/raw/main/README.md", headers=_hf_headers(), timeout=10)
+            if r.ok:
+                readme = r.text
+        except Exception:
+            pass
+    return jsonify({
+        "ok": True,
+        "name": os.path.basename(full),
+        "rel_path": os.path.relpath(full, root).replace("\\", "/"),
+        "repo_id": repo_id,
+        "readme": readme,
+        "meta": {k: v for k, v in card.items() if k != "readme"},
+    })
+
+
+@llamaccp_api.delete("/models/local")
+def api_delete_local_model():
+    data = request.get_json(silent=True) or {}
+    rel = (data.get("path") or request.args.get("path") or "").strip()
+    if not rel:
+        return jsonify({"ok": False, "error": "path is required"}), 400
+    root = os.path.realpath(get_models_dir())
+    full = os.path.realpath(os.path.join(root, rel))
+    if os.path.commonpath((root, full)) != root or not os.path.isfile(full):
+        return jsonify({"ok": False, "error": "Model file not found"}), 404
+
+    srv = _server_health_snapshot()
+    if srv["running"] and srv["model"] and srv["model"].get("rel_path") == os.path.relpath(full, root).replace("\\", "/"):
+        _stop_server_process()
+
+    os.remove(full)
+    return jsonify({"ok": True})
+
+
+# --------------------------------------------------------------------------- #
+#  HuggingFace Hub Search, Model Card & Download
+# --------------------------------------------------------------------------- #
+
+@llamaccp_api.get("/hf/search")
+def api_hf_search():
+    q = (request.args.get("q") or "").strip()
+    sort = (request.args.get("sort") or "downloads").strip()
+    if sort not in ("downloads", "likes", "lastModified", "trendingScore"):
+        sort = "downloads"
+    try:
+        limit = max(1, min(50, int(request.args.get("limit", 24))))
+    except ValueError:
+        limit = 24
+
+    params = {
+        "filter": "gguf",
+        "sort": sort,
+        "direction": "-1",
+        "limit": limit,
+    }
+    if q:
+        params["search"] = q
+
+    try:
+        r = requests.get(f"{HF_ENDPOINT}/api/models", params=params, headers=_hf_headers(), timeout=15)
+        r.raise_for_status()
+        raw = r.json()
+    except Exception as exc:
+        return jsonify({"ok": False, "error": f"HuggingFace search failed: {exc}"}), 502
+
+    models = []
+    for item in raw if isinstance(raw, list) else []:
+        repo_id = item.get("id") or item.get("modelId") or ""
+        if not repo_id:
+            continue
+        models.append({
+            "id": repo_id,
+            "author": repo_id.split("/", 1)[0] if "/" in repo_id else "",
+            "name": repo_id.split("/", 1)[-1],
+            "downloads": item.get("downloads", 0),
+            "likes": item.get("likes", 0),
+            "lastModified": item.get("lastModified", ""),
+            "tags": (item.get("tags") or [])[:10],
+            "pipeline_tag": item.get("pipeline_tag", ""),
+            "private": bool(item.get("private", False)),
+        })
+    return jsonify({"ok": True, "models": models})
+
+
+@llamaccp_api.get("/hf/model/<path:repo_id>")
+def api_hf_model_detail(repo_id: str):
+    if "/" not in repo_id or ".." in repo_id:
+        return jsonify({"ok": False, "error": "Invalid HuggingFace repository id"}), 400
+    headers = _hf_headers()
+    try:
+        info_res = requests.get(f"{HF_ENDPOINT}/api/models/{repo_id}", headers=headers, timeout=15)
+        if info_res.status_code == 404:
+            return jsonify({"ok": False, "error": f"Repository '{repo_id}' not found"}), 404
+        info_res.raise_for_status()
+        info = info_res.json()
+    except Exception as exc:
+        return jsonify({"ok": False, "error": f"Failed to fetch model info: {exc}"}), 502
+
+    files = []
+    try:
+        tree_res = requests.get(f"{HF_ENDPOINT}/api/models/{repo_id}/tree/main", headers=headers, timeout=15)
+        if tree_res.ok:
+            for entry in tree_res.json():
+                if entry.get("type") == "file" and str(entry.get("path", "")).lower().endswith(".gguf"):
+                    fname = entry["path"]
+                    files.append({
+                        "filename": fname,
+                        "size": entry.get("size") or (entry.get("lfs") or {}).get("size") or 0,
+                        "quant": _extract_quant(fname),
+                    })
+    except Exception:
+        pass
+
+    if not files:
+        for sib in info.get("siblings") or []:
+            fname = sib.get("rfilename") or ""
+            if fname.lower().endswith(".gguf"):
+                files.append({
+                    "filename": fname,
+                    "size": sib.get("size") or (sib.get("lfs") or {}).get("size") or 0,
+                    "quant": _extract_quant(fname),
+                })
+
+    readme = ""
+    try:
+        rm_res = requests.get(f"{HF_ENDPOINT}/{repo_id}/raw/main/README.md", headers=headers, timeout=12)
+        if rm_res.ok:
+            readme = rm_res.text
+    except Exception:
+        pass
+
+    return jsonify({
+        "ok": True,
+        "id": repo_id,
+        "author": info.get("author") or repo_id.split("/", 1)[0],
+        "downloads": info.get("downloads", 0),
+        "likes": info.get("likes", 0),
+        "lastModified": info.get("lastModified", ""),
+        "tags": info.get("tags") or [],
+        "cardData": info.get("cardData") or {},
+        "files": sorted(files, key=lambda f: f["filename"]),
+        "readme": readme,
+    })
+
+
+@llamaccp_api.post("/hf/download")
+def api_hf_download():
+    data = request.get_json(silent=True) or {}
+    repo_id = (data.get("repo_id") or "").strip()
+    filename = (data.get("filename") or "").strip().lstrip("/")
+    if not repo_id or "/" not in repo_id or ".." in repo_id:
+        return jsonify({"ok": False, "error": "Valid repo_id is required"}), 400
+    if not filename or ".." in filename or not filename.lower().endswith(".gguf"):
+        return jsonify({"ok": False, "error": "Valid .gguf filename is required"}), 400
+
+    with _dl_lock:
+        if _dl_state["active"]:
+            return jsonify({"ok": False, "error": "A download is already in progress"}), 409
+        _dl_cancel.clear()
+        _dl_state.update({
+            "active": True,
+            "state": "running",
+            "repo_id": repo_id,
+            "filename": filename,
+            "current": 0,
+            "total": 0,
+            "speed_bps": 0,
+            "detail": f"Starting {filename}",
+            "message": "",
+            "started_at": time.time(),
+            "error": "",
+        })
+
+    def _run_download():
+        root = os.path.realpath(get_models_dir())
+        safe_repo = os.path.join(*[p for p in repo_id.split("/") if p and p not in (".", "..")])
+        target_dir = os.path.realpath(os.path.join(root, safe_repo))
+        target_path = os.path.realpath(os.path.join(target_dir, filename))
+        if os.path.commonpath((root, target_path)) != root:
+            with _dl_lock:
+                _dl_state.update({"active": False, "state": "error", "error": "Invalid target path"})
+            return
+
+        os.makedirs(os.path.dirname(target_path), exist_ok=True)
+        part_path = target_path + ".part"
+        url = f"{HF_ENDPOINT}/{repo_id}/resolve/main/{quote(filename, safe='/')}"
+        headers = _hf_headers()
+
+        try:
+            # Save model card sidecar alongside the GGUF so Local Models shows it offline.
+            card_path = os.path.join(target_dir, "llamaccp-card.json")
+            if not os.path.isfile(card_path):
+                readme = ""
+                try:
+                    rm = requests.get(f"{HF_ENDPOINT}/{repo_id}/raw/main/README.md", headers=headers, timeout=10)
+                    if rm.ok:
+                        readme = rm.text
+                except Exception:
+                    pass
+                with open(card_path, "w", encoding="utf-8") as cf:
+                    json.dump({"repo_id": repo_id, "readme": readme}, cf, indent=2)
+
+            with requests.get(url, headers=headers, stream=True, timeout=(15, 60)) as resp:
+                resp.raise_for_status()
+                total = int(resp.headers.get("Content-Length") or 0)
+                with _dl_lock:
+                    _dl_state["total"] = total
+
+                done = 0
+                t0 = time.monotonic()
+                with open(part_path, "wb") as out:
+                    for chunk in resp.iter_content(chunk_size=1024 * 1024):
+                        if _dl_cancel.is_set():
+                            raise InterruptedError("Download cancelled")
+                        if not chunk:
+                            continue
+                        out.write(chunk)
+                        done += len(chunk)
+                        elapsed = max(0.1, time.monotonic() - t0)
+                        with _dl_lock:
+                            _dl_state["current"] = done
+                            _dl_state["speed_bps"] = int(done / elapsed)
+
+            os.replace(part_path, target_path)
+            with _dl_lock:
+                _dl_state.update({
+                    "active": False,
+                    "state": "completed",
+                    "message": f"Downloaded {filename}",
+                })
+        except InterruptedError:
+            try:
+                if os.path.exists(part_path):
+                    os.remove(part_path)
+            except OSError:
+                pass
+            with _dl_lock:
+                _dl_state.update({"active": False, "state": "cancelled", "message": "Download cancelled"})
+        except Exception as exc:
+            try:
+                if os.path.exists(part_path):
+                    os.remove(part_path)
+            except OSError:
+                pass
+            with _dl_lock:
+                _dl_state.update({
+                    "active": False,
+                    "state": "error",
+                    "error": str(exc),
+                    "message": f"Download failed: {exc}",
+                })
+
+    threading.Thread(target=_run_download, daemon=True, name="llamaccp-hf-download").start()
+    return jsonify({"ok": True, "repo_id": repo_id, "filename": filename})
+
+
+@llamaccp_api.get("/downloads/status")
+def api_download_status():
+    with _dl_lock:
+        return jsonify({"ok": True, **_dl_state})
+
+
+@llamaccp_api.post("/downloads/cancel")
+def api_download_cancel():
+    _dl_cancel.set()
+    return jsonify({"ok": True})
+
+
+# --------------------------------------------------------------------------- #
+#  llama.cpp Server Lifecycle
+# --------------------------------------------------------------------------- #
+
+@llamaccp_api.post("/server/load")
+def api_server_load():
+    global _server_proc, _server_port, _server_model, _server_options, _server_started_at
+    data = request.get_json(silent=True) or {}
+    rel_path = (data.get("model_path") or "").strip()
+    if not rel_path:
+        return jsonify({"ok": False, "error": "model_path is required"}), 400
+
+    root = os.path.realpath(get_models_dir())
+    full_model = os.path.realpath(os.path.join(root, rel_path))
+    if os.path.commonpath((root, full_model)) != root or not os.path.isfile(full_model):
+        return jsonify({"ok": False, "error": "Selected model file does not exist"}), 404
+
+    cfg = load_settings()
+    bin_path = resolve_llama_server_bin(cfg)
+    if not bin_path:
+        return jsonify({
+            "ok": False,
+            "error": "llama-server binary not found. Set its path in Llamaccp Settings.",
+        }), 400
+
+    opts = {**cfg.get("default_options", DEFAULT_OPTIONS)}
+    if isinstance(data.get("options"), dict):
+        opts.update(data["options"])
+
+    _stop_server_process()
+    port = _pick_free_port()
+    alias = os.path.splitext(os.path.basename(full_model))[0]
+
+    cmd = [
+        bin_path,
+        "-m", full_model,
+        "--host", "127.0.0.1",
+        "--port", str(port),
+        "--alias", alias,
+        "-c", str(int(opts.get("ctx_size") or 8192)),
+        "-ngl", str(int(opts.get("n_gpu_layers") if opts.get("n_gpu_layers") is not None else 99)),
+        "-b", str(int(opts.get("batch_size") or 2048)),
+        "-ub", str(int(opts.get("ubatch_size") or 512)),
+        "-np", str(max(1, int(opts.get("parallel") or 1))),
+    ]
+    threads = int(opts.get("threads") or 0)
+    if threads > 0:
+        cmd.extend(["-t", str(threads)])
+    if opts.get("flash_attn", True):
+        cmd.extend(["-fa", "on"])
+    if opts.get("jinja", True):
+        cmd.append("--jinja")
+    rf = str(opts.get("reasoning_format") or "").strip()
+    if rf and rf != "none":
+        cmd.extend(["--reasoning-format", rf])
+    extra = str(opts.get("extra_args") or "").strip()
+    if extra:
+        cmd.extend(shlex.split(extra))
+
+    _server_logs.clear()
+    _server_logs.append(f"$ {' '.join(shlex.quote(c) for c in cmd)}")
+
+    try:
+        proc = subprocess.Popen(
+            cmd,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            bufsize=1,
+        )
+    except OSError as exc:
+        return jsonify({"ok": False, "error": f"Failed to launch llama-server: {exc}"}), 500
+
+    threading.Thread(target=_stream_process_logs, args=(proc,), daemon=True).start()
+
+    with _server_lock:
+        _server_proc = proc
+        _server_port = port
+        _server_model = {
+            "name": alias,
+            "filename": os.path.basename(full_model),
+            "rel_path": os.path.relpath(full_model, root).replace("\\", "/"),
+        }
+        _server_options = opts
+        _server_started_at = time.time()
+
+    # Wait up to 60s for llama-server /health to report ready.
+    deadline = time.monotonic() + 60.0
+    ready = False
+    while time.monotonic() < deadline:
+        if proc.poll() is not None:
+            tail = "\n".join(list(_server_logs)[-12:])
+            _stop_server_process()
+            return jsonify({
+                "ok": False,
+                "error": f"llama-server exited with code {proc.returncode}:\n{tail}",
+            }), 500
+        try:
+            r = requests.get(f"http://127.0.0.1:{port}/health", timeout=1.0)
+            if r.status_code == 200:
+                ready = True
+                break
+        except Exception:
+            pass
+        time.sleep(0.4)
+
+    return jsonify({
+        "ok": True,
+        "ready": ready,
+        "server": _server_health_snapshot(),
+    })
+
+
+@llamaccp_api.post("/server/stop")
+def api_server_stop():
+    _stop_server_process()
+    return jsonify({"ok": True, "server": _server_health_snapshot()})
+
+
+@llamaccp_api.get("/server/logs")
+def api_server_logs():
+    return jsonify({"ok": True, "lines": list(_server_logs)})
+
+
+# --------------------------------------------------------------------------- #
+#  OpenAI-Compatible Endpoints (/llamaccp/v1/*)
+# --------------------------------------------------------------------------- #
+
+def _active_upstream_port() -> int | None:
+    with _server_lock:
+        if _server_proc is not None and _server_proc.poll() is None and _server_port is not None:
+            return _server_port
+    return None
+
+
+def _proxy_openai_post(subpath: str):
+    port = _active_upstream_port()
+    if port is None:
+        return jsonify({
+            "error": {
+                "message": "No model is currently loaded in Llamaccp. Load a GGUF model first.",
+                "type": "server_error",
+                "code": "model_not_loaded",
+            }
+        }), 503
+
+    body = request.get_json(silent=True)
+    if body is None:
+        return jsonify({"error": {"message": "Invalid JSON body", "type": "invalid_request_error"}}), 400
+
+    url = f"http://127.0.0.1:{port}{subpath}"
+    is_stream = bool(body.get("stream"))
+    try:
+        upstream = requests.post(url, json=body, stream=is_stream, timeout=(10, 600))
+    except requests.RequestException as exc:
+        return jsonify({
+            "error": {"message": f"llama-server connection failed: {exc}", "type": "server_error"}
+        }), 502
+
+    if not is_stream:
+        return Response(
+            upstream.content,
+            status=upstream.status_code,
+            content_type=upstream.headers.get("Content-Type", "application/json"),
+        )
+
+    def _generate():
+        try:
+            for chunk in upstream.iter_content(chunk_size=None):
+                if chunk:
+                    yield chunk
+        finally:
+            upstream.close()
+
+    return Response(
+        stream_with_context(_generate()),
+        status=upstream.status_code,
+        content_type=upstream.headers.get("Content-Type", "text/event-stream"),
+        headers={
+            "Cache-Control": "no-cache",
+            "X-Accel-Buffering": "no",
+        },
+    )
+
+
+@llamaccp_openai.get("/models")
+def openai_models():
+    port = _active_upstream_port()
+    if port is None:
+        return jsonify({"object": "list", "data": []})
+    try:
+        r = requests.get(f"http://127.0.0.1:{port}/v1/models", timeout=5)
+        return Response(r.content, status=r.status_code, content_type=r.headers.get("Content-Type", "application/json"))
+    except requests.RequestException as exc:
+        return jsonify({"error": {"message": str(exc), "type": "server_error"}}), 502
+
+
+@llamaccp_openai.post("/chat/completions")
+def openai_chat_completions():
+    return _proxy_openai_post("/v1/chat/completions")
+
+
+@llamaccp_openai.post("/completions")
+def openai_completions():
+    return _proxy_openai_post("/v1/completions")
+
+
+@llamaccp_openai.post("/embeddings")
+def openai_embeddings():
+    return _proxy_openai_post("/v1/embeddings")
