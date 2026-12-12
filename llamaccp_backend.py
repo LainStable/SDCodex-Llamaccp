@@ -215,9 +215,31 @@ def resolve_llama_server_bin(cfg: dict | None = None) -> str:
     return ""
 
 
-def _hf_headers(cfg: dict | None = None) -> dict[str, str]:
+def _resolve_hf_token(cfg: dict | None = None) -> str:
     cfg = cfg or load_settings()
     token = (cfg.get("hf_token") or os.environ.get("HF_TOKEN") or "").strip()
+    if token:
+        return token
+    # Fallback to ComfyCaption's saved HF token if present so a single key works across both.
+    cc_candidates = [
+        os.path.join(_workspace_root(), "plugins", "ComfyCaption", "caption_models_settings.json"),
+        "/data/caption_models/settings.json",
+    ]
+    for p in cc_candidates:
+        if os.path.isfile(p):
+            try:
+                with open(p, encoding="utf-8") as f:
+                    raw = json.load(f)
+                t = (raw.get("hf_token") or "").strip()
+                if t:
+                    return t
+            except Exception:
+                pass
+    return ""
+
+
+def _hf_headers(cfg: dict | None = None) -> dict[str, str]:
+    token = _resolve_hf_token(cfg)
     headers = {"User-Agent": "SDCodex-Llamaccp/1.0"}
     if token:
         headers["Authorization"] = f"Bearer {token}"
@@ -387,7 +409,7 @@ def api_status():
         "llama_server_bin": bin_path,
         "llama_server_available": bool(bin_path),
         "api_key_set": bool((cfg.get("api_key") or os.environ.get("LLAMACPP_API_KEY") or "").strip()),
-        "hf_token_set": bool((cfg.get("hf_token") or os.environ.get("HF_TOKEN") or "").strip()),
+        "hf_token_set": bool(_resolve_hf_token(cfg)),
         "default_options": cfg.get("default_options", DEFAULT_OPTIONS),
         "openai_endpoints": _openai_base_urls(),
         "server": srv,
@@ -422,10 +444,23 @@ def api_get_settings():
         "llama_server_bin": cfg.get("llama_server_bin", ""),
         "resolved_llama_server_bin": resolve_llama_server_bin(cfg),
         "api_key_set": bool(cfg.get("api_key")),
-        "hf_token_set": bool(cfg.get("hf_token")),
+        "hf_token_set": bool(_resolve_hf_token(cfg)),
         "default_options": cfg.get("default_options", DEFAULT_OPTIONS),
         "openai_endpoints": _openai_base_urls(),
     })
+
+
+@llamaccp_api.get("/hf-token")
+def api_get_hf_token():
+    return jsonify({"ok": True, "configured": bool(_resolve_hf_token())})
+
+
+@llamaccp_api.post("/hf-token")
+def api_post_hf_token():
+    data = request.get_json(silent=True) or {}
+    token = str(data.get("token") or "").strip()
+    cfg = save_settings({"hf_token": token})
+    return jsonify({"ok": True, "configured": bool(cfg.get("hf_token"))})
 
 
 @llamaccp_api.put("/settings")
@@ -538,6 +573,185 @@ def api_delete_local_model():
 
     os.remove(full)
     return jsonify({"ok": True})
+
+
+def _clean_model_query(filename: str, rel_path: str) -> str:
+    stem = os.path.splitext(filename)[0]
+    m = _SPLIT_SHARD_RE.match(filename)
+    if m:
+        stem = m.group("stem")
+    # Strip trailing/embedded quant tokens like -Q4_K_M, .Q8_0, -IQ4_XS, -F16
+    cleaned = re.sub(
+        r"[._-](?:(?:IQ|Q)\d+_[A-Z0-9_]+|F16|F32|BF16|Q8_0|Q4_0|Q4_1|Q5_0|Q5_1)$",
+        "",
+        stem,
+        flags=re.IGNORECASE,
+    )
+    cleaned = re.sub(r"[._-]+gguf$", "", cleaned, flags=re.IGNORECASE).strip("._- ")
+    if len(cleaned) >= 4:
+        return cleaned
+    parent = os.path.basename(os.path.dirname(rel_path))
+    return parent or stem
+
+
+def _fetch_hf_card_payload(repo_id: str, headers: dict[str, str]) -> dict | None:
+    try:
+        info_res = requests.get(f"{HF_ENDPOINT}/api/models/{repo_id}", headers=headers, timeout=10)
+        if not info_res.ok:
+            return None
+        info = info_res.json()
+    except Exception:
+        return None
+
+    readme = ""
+    try:
+        rm_res = requests.get(f"{HF_ENDPOINT}/{repo_id}/raw/main/README.md", headers=headers, timeout=10)
+        if rm_res.ok:
+            readme = rm_res.text
+    except Exception:
+        pass
+
+    return {
+        "repo_id": repo_id,
+        "author": info.get("author") or (repo_id.split("/", 1)[0] if "/" in repo_id else ""),
+        "downloads": info.get("downloads", 0),
+        "likes": info.get("likes", 0),
+        "tags": info.get("tags") or [],
+        "pipeline_tag": info.get("pipeline_tag", ""),
+        "readme": readme,
+        "siblings": [s.get("rfilename", "") for s in (info.get("siblings") or []) if s.get("rfilename")],
+    }
+
+
+def _match_hf_repo_for_local(rel_path: str, headers: dict[str, str], explicit_repo: str = "") -> dict | None:
+    if explicit_repo:
+        payload = _fetch_hf_card_payload(explicit_repo, headers)
+        if payload:
+            payload.pop("siblings", None)
+        return payload
+
+    parts = [p for p in rel_path.replace("\\", "/").split("/") if p]
+    fname = parts[-1] if parts else rel_path
+
+    # 1. If stored under <owner>/<repo>/file.gguf, try that repo directly first.
+    if len(parts) >= 3:
+        cand_repo = f"{parts[0]}/{parts[1]}"
+        payload = _fetch_hf_card_payload(cand_repo, headers)
+        if payload:
+            payload.pop("siblings", None)
+            return payload
+
+    # 2. Search HuggingFace GGUF models using cleaned filename/folder query.
+    query = _clean_model_query(fname, rel_path)
+    try:
+        r = requests.get(
+            f"{HF_ENDPOINT}/api/models",
+            params={"filter": "gguf", "search": query, "sort": "downloads", "direction": "-1", "limit": 8},
+            headers=headers,
+            timeout=12,
+        )
+        if not r.ok:
+            return None
+        candidates = r.json()
+    except Exception:
+        return None
+
+    if not isinstance(candidates, list) or not candidates:
+        return None
+
+    fname_low = fname.lower()
+    query_low = query.lower()
+    best_payload = None
+
+    # Prefer a repo that actually contains the exact GGUF filename in its siblings.
+    for item in candidates[:5]:
+        repo_id = item.get("id") or item.get("modelId") or ""
+        if not repo_id:
+            continue
+        payload = _fetch_hf_card_payload(repo_id, headers)
+        if not payload:
+            continue
+        sibs = [s.lower() for s in payload.pop("siblings", [])]
+        if any(s == fname_low or s.endswith("/" + fname_low) for s in sibs):
+            return payload
+        if best_payload is None:
+            best_payload = payload
+
+    # Fallback: if the top candidate's repo name closely matches the query, use it.
+    if best_payload:
+        repo_name = best_payload["repo_id"].split("/", 1)[-1].lower()
+        if query_low in repo_name or repo_name.replace("-gguf", "") in query_low:
+            return best_payload
+    return best_payload
+
+
+def _write_sidecar_card(model_abs_path: str, payload: dict) -> str:
+    stem = os.path.splitext(model_abs_path)[0]
+    sidecar_path = f"{stem}.llamaccp.json"
+    with open(sidecar_path, "w", encoding="utf-8") as f:
+        json.dump(payload, f, indent=2)
+    return sidecar_path
+
+
+@llamaccp_api.post("/models/local/scan")
+def api_scan_local_models():
+    data = request.get_json(silent=True) or {}
+    force = bool(data.get("force", False))
+    root = os.path.realpath(get_models_dir())
+    headers = _hf_headers()
+    models = _list_local_models()
+
+    matched = 0
+    skipped = 0
+    unmatched = 0
+    for item in models:
+        rel = item["rel_path"]
+        full = os.path.realpath(os.path.join(root, rel))
+        if os.path.commonpath((root, full)) != root or not os.path.isfile(full):
+            continue
+        existing = _read_sidecar_card(full) or {}
+        if not force and existing.get("repo_id") and existing.get("readme"):
+            skipped += 1
+            continue
+        payload = _match_hf_repo_for_local(rel, headers)
+        if payload:
+            _write_sidecar_card(full, payload)
+            matched += 1
+        else:
+            unmatched += 1
+
+    return jsonify({
+        "ok": True,
+        "scanned": len(models),
+        "matched": matched,
+        "skipped": skipped,
+        "unmatched": unmatched,
+        "models": _list_local_models(),
+    })
+
+
+@llamaccp_api.post("/models/local/match")
+def api_match_local_model():
+    data = request.get_json(silent=True) or {}
+    rel = (data.get("path") or "").strip()
+    explicit_repo = (data.get("repo_id") or "").strip()
+    if not rel:
+        return jsonify({"ok": False, "error": "path is required"}), 400
+    root = os.path.realpath(get_models_dir())
+    full = os.path.realpath(os.path.join(root, rel))
+    if os.path.commonpath((root, full)) != root or not os.path.isfile(full):
+        return jsonify({"ok": False, "error": "Model file not found"}), 404
+
+    payload = _match_hf_repo_for_local(rel, _hf_headers(), explicit_repo=explicit_repo)
+    if not payload:
+        return jsonify({"ok": False, "error": "Could not match a HuggingFace repository for this model"}), 404
+    _write_sidecar_card(full, payload)
+    return jsonify({
+        "ok": True,
+        "repo_id": payload.get("repo_id", ""),
+        "readme": payload.get("readme", ""),
+        "meta": {k: v for k, v in payload.items() if k != "readme"},
+    })
 
 
 # --------------------------------------------------------------------------- #

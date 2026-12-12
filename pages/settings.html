@@ -110,28 +110,16 @@ tailwind.config = {
       </div>
     </div>
 
-    <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 font-mono text-[11px]">
-      <div class="flex flex-col gap-1">
-        <div class="flex items-center justify-between">
-          <span class="text-outline text-[10px]">External API Key (optional)</span>
-          <span id="api-key-status" class="text-[10px] text-outline">Not set</span>
-        </div>
-        <div class="flex gap-1.5">
-          <input id="cfg-api-key" type="password" placeholder="Enter new key to set/replace…" class="flex-1 rounded-[3px] border border-outline-variant/40 bg-surface-container-lowest px-2.5 py-1.5 text-white placeholder:text-outline"/>
-          <button id="btn-clear-api-key" type="button" class="sd-btn sd-btn-danger py-1 px-2">Clear</button>
-        </div>
+    <div class="flex flex-col gap-1 font-mono text-[11px]">
+      <div class="flex items-center justify-between">
+        <span class="text-outline text-[10px]">External API Key (optional)</span>
+        <span id="api-key-status" class="text-[10px] text-outline">Not set</span>
       </div>
-
-      <div class="flex flex-col gap-1">
-        <div class="flex items-center justify-between">
-          <span class="text-outline text-[10px]">HuggingFace Token (optional, for gated models)</span>
-          <span id="hf-token-status" class="text-[10px] text-outline">Not set</span>
-        </div>
-        <div class="flex gap-1.5">
-          <input id="cfg-hf-token" type="password" placeholder="hf_…" class="flex-1 rounded-[3px] border border-outline-variant/40 bg-surface-container-lowest px-2.5 py-1.5 text-white placeholder:text-outline"/>
-          <button id="btn-clear-hf-token" type="button" class="sd-btn sd-btn-danger py-1 px-2">Clear</button>
-        </div>
+      <div class="flex gap-1.5">
+        <input id="cfg-api-key" type="password" placeholder="Enter new key to set/replace…" class="flex-1 rounded-[3px] border border-outline-variant/40 bg-surface-container-lowest px-2.5 py-1.5 text-white placeholder:text-outline"/>
+        <button id="btn-clear-api-key" type="button" class="sd-btn sd-btn-danger py-1 px-2">Clear</button>
       </div>
+      <span class="text-[10px] text-outline mt-1">HuggingFace tokens for gated GGUF models are managed in SDCodex Settings → API keys.</span>
     </div>
   </section>
 
@@ -225,7 +213,6 @@ tailwind.config = {
       $('ep-internal').textContent = d.openai_endpoints.internal;
     }
     $('api-key-status').textContent = d.api_key_set ? 'Configured' : 'Not set (open)';
-    $('hf-token-status').textContent = d.hf_token_set ? 'Configured' : 'Not set';
 
     const o = d.default_options || {};
     $('opt-ctx').value = o.ctx_size ?? 8192;
@@ -265,9 +252,7 @@ tailwind.config = {
       ...extra,
     };
     const apiKey = $('cfg-api-key').value.trim();
-    const hfTok = $('cfg-hf-token').value.trim();
     if (apiKey && !extra.clear_api_key) payload.api_key = apiKey;
-    if (hfTok && !extra.clear_hf_token) payload.hf_token = hfTok;
 
     try {
       const d = await apiJson('/llamaccp/api/settings', {
@@ -276,7 +261,6 @@ tailwind.config = {
         body: JSON.stringify(payload),
       });
       $('cfg-api-key').value = '';
-      $('cfg-hf-token').value = '';
       applySettings(d);
       notify('Settings saved');
     } catch (e) { notify(e.message, true); }
@@ -284,7 +268,6 @@ tailwind.config = {
 
   $('btn-save').onclick = () => void save();
   $('btn-clear-api-key').onclick = () => void save({ clear_api_key: true });
-  $('btn-clear-hf-token').onclick = () => void save({ clear_hf_token: true });
   $('copy-ext').onclick = async () => {
     const t = $('ep-external').textContent;
     try { await navigator.clipboard.writeText(t); notify(`Copied ${t}`); } catch { notify(t); }

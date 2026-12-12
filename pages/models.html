@@ -59,6 +59,14 @@ tailwind.config = {
   .md-body pre { background: #0a0e17; border: 1px solid rgba(255,255,255,0.08); border-radius: 4px; padding: 10px; overflow-x: auto; margin: 8px 0; }
   .md-body pre code { background: transparent; padding: 0; color: #dfe2ef; }
   .md-body a { color: #4cd7f6; text-decoration: underline; }
+  .md-body img { max-width: 100%; height: auto; border-radius: 4px; margin: 6px 0; display: inline-block; }
+  .md-body table { width: 100%; border-collapse: collapse; margin: 10px 0; font-size: 12px; }
+  .md-body th, .md-body td { border: 1px solid rgba(255,255,255,0.12); padding: 6px 8px; text-align: left; }
+  .md-body th { background: #0a0e17; color: #fff; font-family: "JetBrains Mono", monospace; font-size: 11px; }
+  .md-body blockquote { border-left: 2px solid #6366f1; padding-left: 10px; margin: 8px 0; color: #c7c4d7; }
+  .md-body hr { border: 0; border-top: 1px solid rgba(255,255,255,0.1); margin: 12px 0; }
+  .md-body details { border: 1px solid rgba(255,255,255,0.1); border-radius: 4px; padding: 6px 10px; margin: 8px 0; background: #0a0e17; }
+  .md-body summary { cursor: pointer; color: #fff; font-family: "JetBrains Mono", monospace; font-size: 11px; }
   .toast { position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%); z-index: 60; padding: 8px 14px; border-radius: 3px; font-family: "JetBrains Mono", monospace; font-size: 11px; background: #181b25; border: 1px solid rgba(99,102,241,0.5); color: #fff; box-shadow: 0 10px 30px rgba(0,0,0,0.45); }
   .toast.error { border-color: rgba(239,68,68,0.6); color: #fecaca; }
 </style>
@@ -118,9 +126,14 @@ tailwind.config = {
           <button id="tab-local" type="button" class="sd-btn" aria-pressed="true">Local Models</button>
           <button id="tab-hf" type="button" class="sd-btn" aria-pressed="false">HuggingFace Hub</button>
         </div>
-        <button id="btn-refresh" type="button" class="sd-btn" title="Refresh list">
-          <span class="material-symbols-outlined text-[15px]">refresh</span>
-        </button>
+        <div class="flex items-center gap-1.5">
+          <button id="btn-scan-local" type="button" class="sd-btn" title="Recursively scan model folder and match HuggingFace model cards">
+            <span class="material-symbols-outlined text-[15px]">manage_search</span>Scan &amp; Match
+          </button>
+          <button id="btn-refresh" type="button" class="sd-btn" title="Refresh list">
+            <span class="material-symbols-outlined text-[15px]">refresh</span>
+          </button>
+        </div>
       </div>
 
       <form id="search-form" class="flex gap-2">
@@ -162,7 +175,10 @@ tailwind.config = {
           <div id="local-load-box" class="hidden mt-4 border-t border-outline-variant/20 pt-3">
             <div class="flex items-center justify-between mb-2">
               <span class="font-mono text-[11px] uppercase tracking-wider text-white font-semibold">llama.cpp Load Options</span>
-              <button id="btn-delete-local" type="button" class="sd-btn sd-btn-danger py-1 px-2">Delete GGUF</button>
+              <div class="flex items-center gap-1.5">
+                <button id="btn-match-local" type="button" class="sd-btn py-1 px-2" title="Match this GGUF file to its HuggingFace model card">Match HF Card</button>
+                <button id="btn-delete-local" type="button" class="sd-btn sd-btn-danger py-1 px-2">Delete GGUF</button>
+              </div>
             </div>
             <div class="grid grid-cols-2 sm:grid-cols-3 gap-2.5 font-mono text-[11px]">
               <label class="flex flex-col gap-1">
@@ -303,7 +319,95 @@ tailwind.config = {
     return `${(n / Math.pow(1024, i)).toFixed(i >= 2 ? 2 : 0)} ${units[i]}`;
   }
 
-  function renderMarkdown(md) {
+  const SAFE_HTML_TAGS = new Set([
+    'div', 'span', 'p', 'br', 'hr', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6',
+    'strong', 'b', 'em', 'i', 'u', 's', 'del', 'code', 'pre', 'blockquote',
+    'ul', 'ol', 'li', 'a', 'img', 'table', 'thead', 'tbody', 'tfoot', 'tr',
+    'th', 'td', 'details', 'summary', 'sup', 'sub', 'center', 'picture', 'source'
+  ]);
+  const SAFE_ATTRS = new Set(['href', 'src', 'alt', 'title', 'width', 'height', 'align', 'colspan', 'rowspan', 'open']);
+
+  function resolveHfUrl(url, repoId, isImage = false) {
+    const u = String(url || '').trim();
+    if (!u || /^(javascript|vbscript|data):/i.test(u)) {
+      return isImage && /^data:image\/(png|jpeg|jpg|gif|webp);/i.test(u) ? u : '';
+    }
+    if (/^https?:\/\//i.test(u) || u.startsWith('#')) return u;
+    if (repoId) {
+      const clean = u.replace(/^\.?\//, '');
+      return `https://huggingface.co/${repoId}/${isImage ? 'resolve' : 'blob'}/main/${clean}`;
+    }
+    return '';
+  }
+
+  function sanitizeHtmlFragment(html, repoId = '') {
+    const tpl = document.createElement('template');
+    tpl.innerHTML = html;
+    const walk = (node) => {
+      for (const child of Array.from(node.childNodes)) {
+        if (child.nodeType === Node.COMMENT_NODE) {
+          child.remove();
+          continue;
+        }
+        if (child.nodeType !== Node.ELEMENT_NODE) continue;
+        const tag = child.tagName.toLowerCase();
+        if (!SAFE_HTML_TAGS.has(tag)) {
+          if (tag === 'script' || tag === 'style' || tag === 'iframe' || tag === 'object' || tag === 'embed' || tag === 'svg') {
+            child.remove();
+          } else {
+            walk(child);
+            const frag = document.createDocumentFragment();
+            while (child.firstChild) frag.appendChild(child.firstChild);
+            child.replaceWith(frag);
+          }
+          continue;
+        }
+        for (const attr of Array.from(child.attributes)) {
+          const name = attr.name.toLowerCase();
+          if (name.startsWith('on') || !SAFE_ATTRS.has(name)) {
+            child.removeAttribute(attr.name);
+            continue;
+          }
+          if (name === 'href' || name === 'src') {
+            const safe = resolveHfUrl(attr.value, repoId, tag === 'img' || tag === 'source');
+            if (!safe) child.removeAttribute(attr.name);
+            else child.setAttribute(attr.name, safe);
+          }
+        }
+        if (tag === 'a' && child.getAttribute('href')) {
+          child.setAttribute('target', '_blank');
+          child.setAttribute('rel', 'noopener noreferrer');
+        }
+        walk(child);
+      }
+    };
+    walk(tpl.content);
+    const wrap = document.createElement('div');
+    wrap.appendChild(tpl.content);
+    return wrap.innerHTML;
+  }
+
+  function inlineMd(s, repoId = '') {
+    // Preserve inline HTML tags while applying inline Markdown syntax to text segments.
+    const parts = String(s || '').split(/(<[^>]+>)/g);
+    return parts.map((part) => {
+      if (part.startsWith('<') && part.endsWith('>')) return part;
+      return esc(part)
+        .replace(/!\[([^\]]*)\]\(([^)]+)\)/g, (_, alt, url) => {
+          const resolved = resolveHfUrl(url, repoId, true);
+          return resolved ? `<img src="${esc(resolved)}" alt="${alt}"/>` : '';
+        })
+        .replace(/\[([^\]]+)\]\(([^)]+)\)/g, (_, label, url) => {
+          const resolved = resolveHfUrl(url, repoId, false);
+          return resolved ? `<a href="${esc(resolved)}" target="_blank" rel="noopener noreferrer">${label}</a>` : label;
+        })
+        .replace(/`([^`]+)`/g, '<code>$1</code>')
+        .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
+        .replace(/\*([^*]+)\*/g, '<em>$1</em>');
+    }).join('');
+  }
+
+  function renderMarkdown(md, repoId = '') {
     let text = String(md || '').replace(/\r\n/g, '\n');
     // Strip YAML frontmatter
     if (text.startsWith('---\n')) {
@@ -312,46 +416,89 @@ tailwind.config = {
     }
     if (!text.trim()) return '<p class="text-outline">No model card README available.</p>';
     const codeBlocks = [];
-    text = text.replace(/```([\s\S]*?)```/g, (_, code) => {
+    text = text.replace(/```([a-zA-Z0-9_-]*)\n?([\s\S]*?)```/g, (_, _lang, code) => {
       const idx = codeBlocks.length;
       codeBlocks.push(`<pre><code>${esc(code.trim())}</code></pre>`);
-      return `\x00CODE${idx}\x00`;
+      return `\n\x00CODE${idx}\x00\n`;
     });
+
     const lines = text.split('\n');
     const out = [];
     let inList = false;
-    for (const raw of lines) {
-      const line = raw.trimEnd();
-      if (line.startsWith('\x00CODE')) {
+    let i = 0;
+    while (i < lines.length) {
+      const line = lines[i].trimEnd();
+      const trimmed = line.trim();
+      if (!trimmed) {
         if (inList) { out.push('</ul>'); inList = false; }
-        out.push(line);
+        i++;
         continue;
       }
-      const h = line.match(/^(#{1,3})\s+(.*)$/);
+      if (trimmed.startsWith('\x00CODE')) {
+        if (inList) { out.push('</ul>'); inList = false; }
+        out.push(trimmed);
+        i++;
+        continue;
+      }
+      // Pass raw HTML lines/blocks through so sanitizeHtmlFragment renders them properly.
+      if (/^<\/?[a-zA-Z][^>]*>/.test(trimmed)) {
+        if (inList) { out.push('</ul>'); inList = false; }
+        out.push(inlineMd(line, repoId));
+        i++;
+        continue;
+      }
+      // Markdown table
+      if (trimmed.startsWith('|') && i + 1 < lines.length && /^\s*\|[\s:|-]+\|\s*$/.test(lines[i + 1])) {
+        if (inList) { out.push('</ul>'); inList = false; }
+        const parseRow = (r) => r.trim().replace(/^\||\|$/g, '').split('|').map((c) => c.trim());
+        const headers = parseRow(line);
+        i += 2;
+        const bodyRows = [];
+        while (i < lines.length && lines[i].trim().startsWith('|')) {
+          bodyRows.push(parseRow(lines[i]));
+          i++;
+        }
+        out.push(
+          `<table><thead><tr>${headers.map((h) => `<th>${inlineMd(h, repoId)}</th>`).join('')}</tr></thead><tbody>${
+            bodyRows.map((r) => `<tr>${r.map((c) => `<td>${inlineMd(c, repoId)}</td>`).join('')}</tr>`).join('')
+          }</tbody></table>`
+        );
+        continue;
+      }
+      if (/^---+$/.test(trimmed)) {
+        if (inList) { out.push('</ul>'); inList = false; }
+        out.push('<hr/>');
+        i++;
+        continue;
+      }
+      const h = line.match(/^(#{1,6})\s+(.*)$/);
       if (h) {
         if (inList) { out.push('</ul>'); inList = false; }
         const lvl = h[1].length;
-        out.push(`<h${lvl}>${inlineMd(h[2])}</h${lvl}>`);
+        out.push(`<h${lvl}>${inlineMd(h[2], repoId)}</h${lvl}>`);
+        i++;
+        continue;
+      }
+      if (trimmed.startsWith('> ')) {
+        if (inList) { out.push('</ul>'); inList = false; }
+        out.push(`<blockquote>${inlineMd(trimmed.slice(2), repoId)}</blockquote>`);
+        i++;
         continue;
       }
       const li = line.match(/^\s*[-*]\s+(.*)$/);
       if (li) {
         if (!inList) { out.push('<ul>'); inList = true; }
-        out.push(`<li>${inlineMd(li[1])}</li>`);
+        out.push(`<li>${inlineMd(li[1], repoId)}</li>`);
+        i++;
         continue;
       }
       if (inList) { out.push('</ul>'); inList = false; }
-      if (line.trim()) out.push(`<p>${inlineMd(line)}</p>`);
+      out.push(`<p>${inlineMd(line, repoId)}</p>`);
+      i++;
     }
     if (inList) out.push('</ul>');
-    return out.join('\n').replace(/\x00CODE(\d+)\x00/g, (_, i) => codeBlocks[Number(i)] || '');
-  }
-
-  function inlineMd(s) {
-    return esc(s)
-      .replace(/`([^`]+)`/g, '<code>$1</code>')
-      .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
-      .replace(/\[([^\]]+)\]\((https?:\/\/[^)]+)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>');
+    const html = out.join('\n').replace(/\x00CODE(\d+)\x00/g, (_, idx) => codeBlocks[Number(idx)] || '');
+    return sanitizeHtmlFragment(html, repoId);
   }
 
   async function apiJson(url, opts = {}) {
@@ -497,7 +644,7 @@ tailwind.config = {
         $('det-hf-link').href = `https://huggingface.co/${card.repo_id}`;
         $('det-hf-link').classList.remove('hidden');
       }
-      $('det-card').innerHTML = renderMarkdown(card.readme);
+      $('det-card').innerHTML = renderMarkdown(card.readme, card.repo_id || '');
     } catch (e) {
       $('det-card').innerHTML = `<p class="font-mono text-xs text-outline">${esc(e.message)}</p>`;
     }
@@ -524,7 +671,7 @@ tailwind.config = {
       selectedHf = d;
       $('det-sub').textContent = `${d.author} · ↓ ${Number(d.downloads || 0).toLocaleString()} · ♥ ${Number(d.likes || 0).toLocaleString()}`;
       $('det-badges').innerHTML = (d.tags || []).slice(0, 5).map((t) => `<span class="rounded-[3px] bg-white/5 border border-outline-variant/30 px-1.5 py-0.5 font-mono text-[10px] text-outline">${esc(t)}</span>`).join('');
-      $('det-card').innerHTML = renderMarkdown(d.readme);
+      $('det-card').innerHTML = renderMarkdown(d.readme, d.id || repoId);
 
       const files = d.files || [];
       if (!files.length) {
@@ -669,11 +816,60 @@ tailwind.config = {
     } catch (e) { notify(e.message, true); }
   };
 
+  $('btn-scan-local').onclick = async () => {
+    const btn = $('btn-scan-local');
+    btn.disabled = true;
+    notify('Scanning model folder & matching HuggingFace cards…');
+    try {
+      const d = await apiJson('/llamaccp/api/models/local/scan', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ force: false }),
+      });
+      localModels = d.models || [];
+      if (activeTab === 'local') renderList();
+      if (selectedLocal) {
+        const refreshed = localModels.find((x) => x.rel_path === selectedLocal.rel_path);
+        if (refreshed) void selectLocalModel(refreshed);
+      }
+      notify(`Scanned ${d.scanned} models: ${d.matched} matched, ${d.skipped} already had cards`);
+    } catch (e) {
+      notify(e.message, true);
+    } finally {
+      btn.disabled = false;
+    }
+  };
+
+  $('btn-match-local').onclick = async () => {
+    if (!selectedLocal) return;
+    const btn = $('btn-match-local');
+    btn.disabled = true;
+    try {
+      const d = await apiJson('/llamaccp/api/models/local/match', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ path: selectedLocal.rel_path }),
+      });
+      if (d.repo_id) {
+        $('det-hf-link').href = `https://huggingface.co/${d.repo_id}`;
+        $('det-hf-link').classList.remove('hidden');
+      }
+      $('det-card').innerHTML = renderMarkdown(d.readme, d.repo_id || '');
+      notify(d.repo_id ? `Matched ${d.repo_id}` : 'Matched model card');
+      await loadLocalModels();
+    } catch (e) {
+      notify(e.message, true);
+    } finally {
+      btn.disabled = false;
+    }
+  };
+
   $('tab-local').onclick = () => {
     activeTab = 'local';
     $('tab-local').setAttribute('aria-pressed', 'true');
     $('tab-hf').setAttribute('aria-pressed', 'false');
     $('hf-sort').classList.add('hidden');
+    $('btn-scan-local').classList.remove('hidden');
     renderList();
   };
 
@@ -682,6 +878,7 @@ tailwind.config = {
     $('tab-local').setAttribute('aria-pressed', 'false');
     $('tab-hf').setAttribute('aria-pressed', 'true');
     $('hf-sort').classList.remove('hidden');
+    $('btn-scan-local').classList.add('hidden');
     if (!hfModels.length) void searchHf($('search-input').value.trim());
     else renderList();
   };
