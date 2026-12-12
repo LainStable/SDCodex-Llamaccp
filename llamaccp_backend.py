@@ -220,6 +220,13 @@ def _resolve_hf_token(cfg: dict | None = None) -> str:
     token = (cfg.get("hf_token") or os.environ.get("HF_TOKEN") or "").strip()
     if token:
         return token
+    try:
+        from sdcodex.models import Setting, db
+        row = db.session.get(Setting, "hf_token")
+        if row and (row.value or "").strip():
+            return row.value.strip()
+    except Exception:
+        pass
     # Fallback to ComfyCaption's saved HF token if present so a single key works across both.
     cc_candidates = [
         os.path.join(_workspace_root(), "plugins", "ComfyCaption", "caption_models_settings.json"),
