@@ -182,12 +182,9 @@ def get_models_dir() -> str:
     return _resolve_storage_dir("LLAMACPP_MODELS", "llamaccp_models")
 
 
-def get_secondary_models_dir(cfg: dict | None = None) -> str:
-    """Resolve optional secondary GGUF scan directory (settings override -> env var)."""
-    settings = cfg if cfg is not None else load_settings()
-    raw = str(settings.get("secondary_models_dir") or "").strip()
-    if not raw:
-        raw = (os.environ.get("LLAMACPP_MODELS_SECONDARY") or "").strip()
+def get_secondary_models_dir() -> str:
+    """Resolve optional secondary GGUF scan directory from LLAMACPP_MODELS_SECONDARY."""
+    raw = (os.environ.get("LLAMACPP_MODELS_SECONDARY") or "").strip()
     if not raw:
         return ""
     resolved = os.path.abspath(raw)
@@ -196,10 +193,10 @@ def get_secondary_models_dir(cfg: dict | None = None) -> str:
     return resolved
 
 
-def _model_roots(cfg: dict | None = None) -> list[tuple[str, str]]:
+def _model_roots() -> list[tuple[str, str]]:
     """Return [(rel_prefix, abs_dir), ...] for primary and optional secondary roots."""
     roots: list[tuple[str, str]] = [("", get_models_dir())]
-    sec = get_secondary_models_dir(cfg)
+    sec = get_secondary_models_dir()
     if sec and os.path.isdir(sec):
         roots.append(("@secondary/", sec))
     return roots
@@ -236,7 +233,6 @@ def _settings_file() -> str:
 def load_settings() -> dict:
     cfg = {
         "llama_server_bin": "",
-        "secondary_models_dir": "",
         "api_key": "",
         "hf_token": "",
         "default_options": dict(DEFAULT_OPTIONS),
@@ -257,7 +253,7 @@ def load_settings() -> dict:
 
 def save_settings(updates: dict) -> dict:
     cfg = load_settings()
-    for key in ("llama_server_bin", "secondary_models_dir", "api_key", "hf_token"):
+    for key in ("llama_server_bin", "api_key", "hf_token"):
         if key in updates:
             cfg[key] = str(updates.get(key) or "").strip()
     if isinstance(updates.get("default_options"), dict):
@@ -797,7 +793,7 @@ def api_status():
     return jsonify({
         "ok": True,
         "models_dir": get_models_dir(),
-        "secondary_models_dir": get_secondary_models_dir(cfg),
+        "secondary_models_dir": get_secondary_models_dir(),
         "config_dir": get_config_dir(),
         "llama_server_bin": bin_path,
         "llama_server_available": bool(bin_path),
@@ -898,9 +894,7 @@ def api_get_settings():
     return jsonify({
         "ok": True,
         "models_dir": get_models_dir(),
-        "secondary_models_dir": cfg.get("secondary_models_dir", ""),
-        "resolved_secondary_models_dir": get_secondary_models_dir(cfg),
-        "env_secondary_models_dir": (os.environ.get("LLAMACPP_MODELS_SECONDARY") or "").strip(),
+        "secondary_models_dir": get_secondary_models_dir(),
         "config_dir": get_config_dir(),
         "llama_server_bin": cfg.get("llama_server_bin", ""),
         "resolved_llama_server_bin": resolve_llama_server_bin(cfg),
@@ -930,8 +924,6 @@ def api_put_settings():
     updates = {}
     if "llama_server_bin" in data:
         updates["llama_server_bin"] = data["llama_server_bin"]
-    if "secondary_models_dir" in data:
-        updates["secondary_models_dir"] = data["secondary_models_dir"]
     if data.get("clear_api_key"):
         updates["api_key"] = ""
     elif "api_key" in data and str(data["api_key"]).strip():
@@ -946,9 +938,7 @@ def api_put_settings():
     return jsonify({
         "ok": True,
         "models_dir": get_models_dir(),
-        "secondary_models_dir": cfg.get("secondary_models_dir", ""),
-        "resolved_secondary_models_dir": get_secondary_models_dir(cfg),
-        "env_secondary_models_dir": (os.environ.get("LLAMACPP_MODELS_SECONDARY") or "").strip(),
+        "secondary_models_dir": get_secondary_models_dir(),
         "config_dir": get_config_dir(),
         "llama_server_bin": cfg.get("llama_server_bin", ""),
         "resolved_llama_server_bin": resolve_llama_server_bin(cfg),

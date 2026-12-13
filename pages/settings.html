@@ -112,21 +112,20 @@ tailwind.config = {
       <input id="cfg-bin" type="text" placeholder="Auto-detected / managed binary" class="rounded-[3px] border border-outline-variant/40 bg-surface-container-lowest px-3 py-1.5 text-white placeholder:text-outline focus:border-badge-checkpoint focus:outline-none"/>
       <span id="cfg-resolved-bin" class="text-[10px] text-outline">Resolved: —</span>
     </label>
-    <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 font-mono text-[11px]">
+    <div class="grid grid-cols-1 sm:grid-cols-3 gap-3 font-mono text-[11px]">
       <div class="rounded-[3px] border border-outline-variant/25 bg-surface-container-lowest p-2.5">
         <div class="text-[10px] text-outline">Primary Models Directory (LLAMACPP_MODELS · downloads target)</div>
         <div id="cfg-models-dir" class="mt-0.5 text-white break-all">—</div>
+      </div>
+      <div class="rounded-[3px] border border-outline-variant/25 bg-surface-container-lowest p-2.5">
+        <div class="text-[10px] text-outline">Secondary Models Directory (LLAMACPP_MODELS_SECONDARY · scan only)</div>
+        <div id="cfg-secondary-models-dir" class="mt-0.5 text-white break-all">Not configured</div>
       </div>
       <div class="rounded-[3px] border border-outline-variant/25 bg-surface-container-lowest p-2.5">
         <div class="text-[10px] text-outline">Config Directory (LLAMACPP_CONFIG)</div>
         <div id="cfg-config-dir" class="mt-0.5 text-white break-all">—</div>
       </div>
     </div>
-    <label class="flex flex-col gap-1 font-mono text-[11px]">
-      <span class="text-outline text-[10px]">Secondary Models Directory (optional; scanned for local GGUFs, downloads always use primary)</span>
-      <input id="cfg-secondary-models-dir" type="text" placeholder="Leave blank to use LLAMACPP_MODELS_SECONDARY volume if set" class="rounded-[3px] border border-outline-variant/40 bg-surface-container-lowest px-3 py-1.5 text-white placeholder:text-outline focus:border-badge-checkpoint focus:outline-none"/>
-      <span id="cfg-resolved-secondary-dir" class="text-[10px] text-outline">Active secondary scan directory: None</span>
-    </label>
   </section>
 
   <!-- OpenAI Endpoint & Auth -->
@@ -253,13 +252,7 @@ tailwind.config = {
 
     if (d.models_dir) $('cfg-models-dir').textContent = d.models_dir;
     if (d.config_dir) $('cfg-config-dir').textContent = d.config_dir;
-    $('cfg-secondary-models-dir').value = d.secondary_models_dir || '';
-    if (d.env_secondary_models_dir) {
-      $('cfg-secondary-models-dir').placeholder = `Leave blank to use LLAMACPP_MODELS_SECONDARY (${d.env_secondary_models_dir})`;
-    }
-    $('cfg-resolved-secondary-dir').textContent = d.resolved_secondary_models_dir
-      ? `Active secondary scan directory: ${d.resolved_secondary_models_dir}`
-      : 'Active secondary scan directory: None';
+    $('cfg-secondary-models-dir').textContent = d.secondary_models_dir || 'Not configured (set in Plugin Volumes)';
     if (d.openai_endpoints) {
       $('ep-external').textContent = d.openai_endpoints.external;
       $('ep-internal').textContent = d.openai_endpoints.internal;
@@ -289,7 +282,6 @@ tailwind.config = {
   async function save(extra = {}) {
     const payload = {
       llama_server_bin: $('cfg-bin').value.trim(),
-      secondary_models_dir: $('cfg-secondary-models-dir').value.trim(),
       default_options: {
         ctx_size: Number($('opt-ctx').value) || 8192,
         n_gpu_layers: Number($('opt-ngl').value),
