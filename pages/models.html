@@ -509,7 +509,13 @@ tailwind.config = {
 
   async function apiJson(url, opts = {}) {
     const res = await fetch(url, { credentials: 'include', ...opts });
-    const data = await res.json();
+    const text = await res.text();
+    let data = null;
+    try {
+      data = text ? JSON.parse(text) : {};
+    } catch {
+      throw new Error(`HTTP ${res.status}: unexpected non-JSON response`);
+    }
     if (!res.ok || data.ok === false) throw new Error(data.error || `HTTP ${res.status}`);
     return data;
   }

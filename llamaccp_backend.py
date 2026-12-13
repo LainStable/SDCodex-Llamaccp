@@ -154,19 +154,28 @@ def _workspace_root() -> str:
     return os.path.abspath(os.path.join(_plugin_dir(), "..", ".."))
 
 
-def _resolve_storage_dir(env_var: str, folder_name: str) -> str:
-    cand = os.environ.get(env_var)
-    if not cand:
-        if os.path.isdir("/data") and os.access("/data", os.W_OK):
-            cand = f"/data/{folder_name}"
-        else:
-            cand = os.path.join(_workspace_root(), folder_name)
+def _is_dir_writable(path: str) -> bool:
     try:
-        os.makedirs(cand, exist_ok=True)
-    except PermissionError:
-        cand = os.path.join(_workspace_root(), folder_name)
-        os.makedirs(cand, exist_ok=True)
-    return os.path.abspath(cand)
+        os.makedirs(path, exist_ok=True)
+        return os.access(path, os.W_OK)
+    except OSError:
+        return False
+
+
+def _resolve_storage_dir(env_var: str, folder_name: str) -> str:
+    candidates = []
+    env_val = (os.environ.get(env_var) or "").strip()
+    if env_val:
+        candidates.append(env_val)
+    if os.path.isdir("/data") and os.access("/data", os.W_OK):
+        candidates.append(f"/data/{folder_name}")
+    candidates.append(os.path.join(_workspace_root(), folder_name))
+    candidates.append(os.path.join("/tmp", "sdcodex_llamaccp", folder_name))
+
+    for cand in candidates:
+        if _is_dir_writable(cand):
+            return os.path.abspath(cand)
+    return os.path.abspath(candidates[-1])
 
 
 def get_models_dir() -> str:
@@ -215,9 +224,14 @@ def save_settings(updates: dict) -> dict:
 
 
 def get_bin_dir() -> str:
-    d = os.path.join(get_config_dir(), "bin")
-    os.makedirs(d, exist_ok=True)
-    return d
+    for cand in (
+        os.path.join(get_config_dir(), "bin"),
+        os.path.join(_workspace_root(), "llamaccp_config", "bin"),
+        os.path.join("/tmp", "sdcodex_llamaccp", "bin"),
+    ):
+        if _is_dir_writable(cand):
+            return os.path.abspath(cand)
+    return os.path.abspath(os.path.join("/tmp", "sdcodex_llamaccp", "bin"))
 
 
 def _managed_bin_path() -> str:
