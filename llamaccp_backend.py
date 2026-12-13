@@ -88,9 +88,26 @@ DEFAULT_OPTIONS = {
     "batch_size": 2048,
     "ubatch_size": 512,
     "parallel": 1,
+    "n_predict": -1,
     "flash_attn": True,
     "jinja": True,
     "reasoning_format": "auto",
+    "cache_type_k": "f16",
+    "cache_type_v": "f16",
+    "split_mode": "layer",
+    "rope_scaling": "",
+    "rope_freq_base": 0.0,
+    "rope_freq_scale": 0.0,
+    "kv_offload": True,
+    "mmap": True,
+    "mlock": False,
+    "cont_batching": True,
+    "metrics": False,
+    "temp": 0.8,
+    "top_p": 0.95,
+    "top_k": 40,
+    "min_p": 0.05,
+    "repeat_penalty": 1.0,
     "extra_args": "",
 }
 
@@ -1794,13 +1811,56 @@ def api_server_load():
     threads = int(opts.get("threads") or 0)
     if threads > 0:
         cmd.extend(["-t", str(threads)])
+    n_predict = int(opts.get("n_predict") if opts.get("n_predict") is not None else -1)
+    if n_predict != -1:
+        cmd.extend(["-n", str(n_predict)])
     if opts.get("flash_attn", True):
         cmd.extend(["-fa", "on"])
+    else:
+        cmd.extend(["-fa", "off"])
     if opts.get("jinja", True):
         cmd.append("--jinja")
     rf = str(opts.get("reasoning_format") or "").strip()
     if rf and rf != "none":
         cmd.extend(["--reasoning-format", rf])
+    ctk = str(opts.get("cache_type_k") or "").strip()
+    if ctk and ctk != "f16":
+        cmd.extend(["-ctk", ctk])
+    ctv = str(opts.get("cache_type_v") or "").strip()
+    if ctv and ctv != "f16":
+        cmd.extend(["-ctv", ctv])
+    sm = str(opts.get("split_mode") or "").strip()
+    if sm and sm != "layer":
+        cmd.extend(["-sm", sm])
+    rs = str(opts.get("rope_scaling") or "").strip()
+    if rs:
+        cmd.extend(["--rope-scaling", rs])
+    rfb = float(opts.get("rope_freq_base") or 0)
+    if rfb > 0:
+        cmd.extend(["--rope-freq-base", str(rfb)])
+    rfs = float(opts.get("rope_freq_scale") or 0)
+    if rfs > 0:
+        cmd.extend(["--rope-freq-scale", str(rfs)])
+    if not opts.get("kv_offload", True):
+        cmd.append("--no-kv-offload")
+    if not opts.get("mmap", True):
+        cmd.append("--no-mmap")
+    if opts.get("mlock", False):
+        cmd.append("--mlock")
+    if not opts.get("cont_batching", True):
+        cmd.append("--no-cont-batching")
+    if opts.get("metrics", False):
+        cmd.append("--metrics")
+    if opts.get("temp") is not None:
+        cmd.extend(["--temp", str(float(opts["temp"]))])
+    if opts.get("top_p") is not None:
+        cmd.extend(["--top-p", str(float(opts["top_p"]))])
+    if opts.get("top_k") is not None:
+        cmd.extend(["--top-k", str(int(opts["top_k"]))])
+    if opts.get("min_p") is not None:
+        cmd.extend(["--min-p", str(float(opts["min_p"]))])
+    if opts.get("repeat_penalty") is not None:
+        cmd.extend(["--repeat-penalty", str(float(opts["repeat_penalty"]))])
     if full_mmproj:
         cmd.extend(["--mmproj", full_mmproj])
     api_key = (cfg.get("api_key") or os.environ.get("LLAMACPP_API_KEY") or "").strip()

@@ -210,6 +210,108 @@ tailwind.config = {
         <span class="text-outline">Jinja (--jinja)</span>
       </label>
     </div>
+    <details class="rounded-[3px] border border-outline-variant/25 bg-surface-container-lowest/50 p-3 font-mono text-[11px]">
+      <summary class="cursor-pointer select-none text-[10px] uppercase tracking-wider text-secondary font-semibold">
+        Advanced Default Options (KV Cache, RoPE, Memory, Sampling)
+      </summary>
+      <div class="mt-2.5 grid grid-cols-2 sm:grid-cols-3 gap-3">
+        <label class="flex flex-col gap-1">
+          <span class="text-outline text-[10px]">Max Predict (-n, -1=inf)</span>
+          <input id="opt-n-predict" type="number" min="-1" max="131072" class="rounded-[3px] border border-outline-variant/40 bg-surface-container-lowest px-2 py-1.5 text-white"/>
+        </label>
+        <label class="flex flex-col gap-1">
+          <span class="text-outline text-[10px]">KV Cache K (-ctk)</span>
+          <select id="opt-ctk" class="rounded-[3px] border border-outline-variant/40 bg-surface-container-lowest px-2 py-1.5 text-white">
+            <option value="f16">f16 (default)</option>
+            <option value="bf16">bf16</option>
+            <option value="q8_0">q8_0</option>
+            <option value="q5_1">q5_1</option>
+            <option value="q5_0">q5_0</option>
+            <option value="q4_1">q4_1</option>
+            <option value="q4_0">q4_0</option>
+            <option value="iq4_nl">iq4_nl</option>
+          </select>
+        </label>
+        <label class="flex flex-col gap-1">
+          <span class="text-outline text-[10px]">KV Cache V (-ctv)</span>
+          <select id="opt-ctv" class="rounded-[3px] border border-outline-variant/40 bg-surface-container-lowest px-2 py-1.5 text-white">
+            <option value="f16">f16 (default)</option>
+            <option value="bf16">bf16</option>
+            <option value="q8_0">q8_0</option>
+            <option value="q5_1">q5_1</option>
+            <option value="q5_0">q5_0</option>
+            <option value="q4_1">q4_1</option>
+            <option value="q4_0">q4_0</option>
+            <option value="iq4_nl">iq4_nl</option>
+          </select>
+        </label>
+        <label class="flex flex-col gap-1">
+          <span class="text-outline text-[10px]">Split Mode (-sm)</span>
+          <select id="opt-split-mode" class="rounded-[3px] border border-outline-variant/40 bg-surface-container-lowest px-2 py-1.5 text-white">
+            <option value="layer">layer (default)</option>
+            <option value="row">row</option>
+            <option value="none">none</option>
+          </select>
+        </label>
+        <label class="flex flex-col gap-1">
+          <span class="text-outline text-[10px]">RoPE Scaling</span>
+          <select id="opt-rope-scaling" class="rounded-[3px] border border-outline-variant/40 bg-surface-container-lowest px-2 py-1.5 text-white">
+            <option value="">model default</option>
+            <option value="none">none</option>
+            <option value="linear">linear</option>
+            <option value="yarn">yarn</option>
+          </select>
+        </label>
+        <label class="flex flex-col gap-1">
+          <span class="text-outline text-[10px]">RoPE Freq Base (0=auto)</span>
+          <input id="opt-rope-base" type="number" step="1000" min="0" class="rounded-[3px] border border-outline-variant/40 bg-surface-container-lowest px-2 py-1.5 text-white"/>
+        </label>
+        <label class="flex flex-col gap-1">
+          <span class="text-outline text-[10px]">RoPE Freq Scale (0=auto)</span>
+          <input id="opt-rope-scale" type="number" step="0.05" min="0" class="rounded-[3px] border border-outline-variant/40 bg-surface-container-lowest px-2 py-1.5 text-white"/>
+        </label>
+        <label class="flex flex-col gap-1">
+          <span class="text-outline text-[10px]">Temp (--temp)</span>
+          <input id="opt-temp" type="number" step="0.05" min="0" max="2" class="rounded-[3px] border border-outline-variant/40 bg-surface-container-lowest px-2 py-1.5 text-white"/>
+        </label>
+        <label class="flex flex-col gap-1">
+          <span class="text-outline text-[10px]">Top-P (--top-p)</span>
+          <input id="opt-top-p" type="number" step="0.05" min="0" max="1" class="rounded-[3px] border border-outline-variant/40 bg-surface-container-lowest px-2 py-1.5 text-white"/>
+        </label>
+        <label class="flex flex-col gap-1">
+          <span class="text-outline text-[10px]">Top-K (--top-k)</span>
+          <input id="opt-top-k" type="number" step="1" min="0" max="500" class="rounded-[3px] border border-outline-variant/40 bg-surface-container-lowest px-2 py-1.5 text-white"/>
+        </label>
+        <label class="flex flex-col gap-1">
+          <span class="text-outline text-[10px]">Min-P (--min-p)</span>
+          <input id="opt-min-p" type="number" step="0.01" min="0" max="1" class="rounded-[3px] border border-outline-variant/40 bg-surface-container-lowest px-2 py-1.5 text-white"/>
+        </label>
+        <label class="flex flex-col gap-1">
+          <span class="text-outline text-[10px]">Repeat Penalty</span>
+          <input id="opt-repeat" type="number" step="0.05" min="0.5" max="2" class="rounded-[3px] border border-outline-variant/40 bg-surface-container-lowest px-2 py-1.5 text-white"/>
+        </label>
+        <label class="flex items-center gap-2 pt-2 cursor-pointer">
+          <input id="opt-kvo" type="checkbox" class="rounded border-outline-variant bg-surface-container-lowest accent-[#6366f1]"/>
+          <span class="text-outline">KV Offload</span>
+        </label>
+        <label class="flex items-center gap-2 pt-2 cursor-pointer">
+          <input id="opt-mmap" type="checkbox" class="rounded border-outline-variant bg-surface-container-lowest accent-[#6366f1]"/>
+          <span class="text-outline">mmap</span>
+        </label>
+        <label class="flex items-center gap-2 pt-2 cursor-pointer">
+          <input id="opt-cont-batching" type="checkbox" class="rounded border-outline-variant bg-surface-container-lowest accent-[#6366f1]"/>
+          <span class="text-outline">Cont. Batching (-cb)</span>
+        </label>
+        <label class="flex items-center gap-2 pt-2 cursor-pointer">
+          <input id="opt-mlock" type="checkbox" class="rounded border-outline-variant bg-surface-container-lowest accent-[#6366f1]"/>
+          <span class="text-outline">mlock</span>
+        </label>
+        <label class="flex items-center gap-2 pt-2 cursor-pointer">
+          <input id="opt-metrics" type="checkbox" class="rounded border-outline-variant bg-surface-container-lowest accent-[#6366f1]"/>
+          <span class="text-outline">Metrics (--metrics)</span>
+        </label>
+      </div>
+    </details>
     <label class="flex flex-col gap-1 font-mono text-[11px]">
       <span class="text-outline text-[10px]">Extra CLI Flags</span>
       <input id="opt-extra" type="text" placeholder="--rope-scaling linear" class="rounded-[3px] border border-outline-variant/40 bg-surface-container-lowest px-3 py-1.5 text-white placeholder:text-outline"/>
@@ -274,6 +376,23 @@ tailwind.config = {
     $('opt-reasoning').value = o.reasoning_format ?? 'auto';
     $('opt-fa').checked = o.flash_attn !== false;
     $('opt-jinja').checked = o.jinja !== false;
+    $('opt-n-predict').value = o.n_predict ?? -1;
+    $('opt-ctk').value = o.cache_type_k ?? 'f16';
+    $('opt-ctv').value = o.cache_type_v ?? 'f16';
+    $('opt-split-mode').value = o.split_mode ?? 'layer';
+    $('opt-rope-scaling').value = o.rope_scaling ?? '';
+    $('opt-rope-base').value = o.rope_freq_base ?? 0;
+    $('opt-rope-scale').value = o.rope_freq_scale ?? 0;
+    $('opt-temp').value = o.temp ?? 0.8;
+    $('opt-top-p').value = o.top_p ?? 0.95;
+    $('opt-top-k').value = o.top_k ?? 40;
+    $('opt-min-p').value = o.min_p ?? 0.05;
+    $('opt-repeat').value = o.repeat_penalty ?? 1.0;
+    $('opt-kvo').checked = o.kv_offload !== false;
+    $('opt-mmap').checked = o.mmap !== false;
+    $('opt-cont-batching').checked = o.cont_batching !== false;
+    $('opt-mlock').checked = Boolean(o.mlock);
+    $('opt-metrics').checked = Boolean(o.metrics);
     $('opt-extra').value = o.extra_args ?? '';
   }
 
@@ -297,6 +416,23 @@ tailwind.config = {
         reasoning_format: $('opt-reasoning').value,
         flash_attn: $('opt-fa').checked,
         jinja: $('opt-jinja').checked,
+        n_predict: Number($('opt-n-predict').value),
+        cache_type_k: $('opt-ctk').value,
+        cache_type_v: $('opt-ctv').value,
+        split_mode: $('opt-split-mode').value,
+        rope_scaling: $('opt-rope-scaling').value,
+        rope_freq_base: Number($('opt-rope-base').value) || 0,
+        rope_freq_scale: Number($('opt-rope-scale').value) || 0,
+        temp: Number($('opt-temp').value),
+        top_p: Number($('opt-top-p').value),
+        top_k: Number($('opt-top-k').value),
+        min_p: Number($('opt-min-p').value),
+        repeat_penalty: Number($('opt-repeat').value),
+        kv_offload: $('opt-kvo').checked,
+        mmap: $('opt-mmap').checked,
+        cont_batching: $('opt-cont-batching').checked,
+        mlock: $('opt-mlock').checked,
+        metrics: $('opt-metrics').checked,
         extra_args: $('opt-extra').value.trim(),
       },
       ...extra,

@@ -112,6 +112,12 @@ tailwind.config = {
         <span class="font-mono text-[10px] uppercase tracking-wider text-outline font-semibold">Conversations</span>
         <button id="btn-clear-all" type="button" class="font-mono text-[10px] text-outline hover:text-status-alert">Clear all</button>
       </div>
+      <div class="p-2 border-b border-outline-variant/15">
+        <div class="relative flex items-center">
+          <span class="material-symbols-outlined text-[15px] text-outline absolute left-2 pointer-events-none">search</span>
+          <input id="conv-search" type="text" placeholder="Search conversations…" class="w-full rounded-[3px] border border-outline-variant/30 bg-surface-container-lowest pl-7 pr-2 py-1 font-mono text-[11px] text-white placeholder:text-outline focus:border-badge-checkpoint focus:outline-none"/>
+        </div>
+      </div>
       <div id="conv-list" class="flex-1 overflow-y-auto p-2 flex flex-col gap-1"></div>
     </aside>
 
@@ -147,14 +153,62 @@ tailwind.config = {
       <!-- Composer -->
       <div class="shrink-0 border-t border-outline-variant/30 bg-surface-container-low/70 px-4 md:px-8 py-3">
         <div class="max-w-3xl mx-auto flex flex-col gap-2">
-          <div class="flex items-end gap-2 rounded-lg border border-outline-variant/40 bg-surface-container-lowest p-2 focus-within:border-badge-checkpoint">
-            <textarea id="chat-input" rows="1" placeholder="Send a message… (Enter to send, Shift+Enter for newline)" class="flex-1 resize-none border-0 bg-transparent p-1 font-body text-sm text-white placeholder:text-outline focus:ring-0 max-h-44"></textarea>
-            <button id="btn-stop" type="button" class="hidden sd-btn sd-btn-danger shrink-0">
-              <span class="material-symbols-outlined text-[16px]">stop</span>Stop
-            </button>
-            <button id="btn-send" type="button" class="sd-btn sd-btn-primary shrink-0">
-              <span class="material-symbols-outlined text-[16px]">arrow_upward</span>Send
-            </button>
+          <input id="file-picker" type="file" multiple class="hidden" accept="image/*,.txt,.md,.json,.csv,.tsv,.py,.js,.ts,.tsx,.jsx,.html,.css,.yaml,.yml,.toml,.xml,.log,.sh,.sql"/>
+          <div id="composer-box" class="relative flex flex-col gap-2 rounded-lg border border-outline-variant/40 bg-surface-container-lowest p-2.5 focus-within:border-badge-checkpoint transition-colors">
+            <div id="attachment-bar" class="hidden flex flex-wrap gap-2 pb-1 border-b border-outline-variant/20"></div>
+            <textarea id="chat-input" rows="1" placeholder="Type a message, paste an image, or attach files… (Enter to send, Shift+Enter for newline)" class="w-full resize-none border-0 bg-transparent p-1 font-body text-sm text-white placeholder:text-outline focus:ring-0 max-h-44"></textarea>
+            <div class="flex items-center justify-between gap-2 pt-0.5">
+              <div class="flex items-center gap-1.5 relative">
+                <button id="btn-plus" type="button" class="sd-btn px-2 py-1 rounded-full" title="Attach files, reasoning, system message" aria-expanded="false" aria-haspopup="true">
+                  <span class="material-symbols-outlined text-[16px]">add</span>
+                </button>
+                <span id="reasoning-pill" class="hidden rounded-[3px] border border-badge-checkpoint/40 bg-badge-checkpoint/15 px-2 py-0.5 font-mono text-[10px] text-primary"></span>
+
+                <!-- Composer + Popover Menu -->
+                <div id="plus-menu" class="hidden absolute bottom-10 left-0 z-40 w-60 rounded-lg border border-outline-variant/40 bg-surface-container-low shadow-2xl p-1.5 font-mono text-[11px]">
+                  <div class="px-2 py-1.5">
+                    <div class="flex items-center justify-between text-[10px] uppercase tracking-wider text-outline mb-1">
+                      <span class="inline-flex items-center gap-1"><span class="material-symbols-outlined text-[14px]">lightbulb</span>Reasoning</span>
+                      <span id="plus-reasoning-val" class="text-secondary">Default</span>
+                    </div>
+                    <div class="grid grid-cols-5 gap-1">
+                      <button type="button" class="reasoning-opt rounded-[3px] border border-outline-variant/30 px-1 py-1 text-[10px] hover:border-badge-checkpoint" data-val="default">Def</button>
+                      <button type="button" class="reasoning-opt rounded-[3px] border border-outline-variant/30 px-1 py-1 text-[10px] hover:border-badge-checkpoint" data-val="off">Off</button>
+                      <button type="button" class="reasoning-opt rounded-[3px] border border-outline-variant/30 px-1 py-1 text-[10px] hover:border-badge-checkpoint" data-val="low">Low</button>
+                      <button type="button" class="reasoning-opt rounded-[3px] border border-outline-variant/30 px-1 py-1 text-[10px] hover:border-badge-checkpoint" data-val="medium">Med</button>
+                      <button type="button" class="reasoning-opt rounded-[3px] border border-outline-variant/30 px-1 py-1 text-[10px] hover:border-badge-checkpoint" data-val="high">High</button>
+                    </div>
+                  </div>
+                  <div class="my-1 border-t border-outline-variant/20"></div>
+                  <button id="menu-add-files" type="button" class="w-full flex items-center gap-2 rounded-[3px] px-2.5 py-1.5 text-left text-white hover:bg-surface-container-high">
+                    <span class="material-symbols-outlined text-[15px] text-secondary">attach_file</span>
+                    <span>Add files (images / text)</span>
+                  </button>
+                  <button id="menu-system-msg" type="button" class="w-full flex items-center gap-2 rounded-[3px] px-2.5 py-1.5 text-left text-white hover:bg-surface-container-high">
+                    <span class="material-symbols-outlined text-[15px] text-primary">chat_bubble_outline</span>
+                    <span>System Message</span>
+                  </button>
+                  <button id="menu-clear-files" type="button" class="hidden w-full flex items-center gap-2 rounded-[3px] px-2.5 py-1.5 text-left text-status-alert hover:bg-surface-container-high">
+                    <span class="material-symbols-outlined text-[15px]">delete_sweep</span>
+                    <span>Clear attached files</span>
+                  </button>
+                </div>
+              </div>
+
+              <div class="flex items-center gap-2">
+                <div id="composer-model-pill" class="hidden sm:inline-flex items-center gap-1.5 rounded-[3px] border border-outline-variant/30 bg-surface-container-low px-2 py-1 font-mono text-[10px] text-outline max-w-[260px]">
+                  <span id="composer-model-name" class="truncate text-white">No model</span>
+                  <span id="composer-vision-tag" class="hidden rounded-[3px] bg-badge-checkpoint/20 border border-badge-checkpoint/40 px-1 text-[9px] text-primary uppercase">vision</span>
+                  <span id="composer-think-tag" class="hidden rounded-[3px] bg-badge-sdxl/20 border border-badge-sdxl/40 px-1 text-[9px] text-secondary uppercase">think</span>
+                </div>
+                <button id="btn-stop" type="button" class="hidden sd-btn sd-btn-danger shrink-0">
+                  <span class="material-symbols-outlined text-[16px]">stop</span>Stop
+                </button>
+                <button id="btn-send" type="button" class="sd-btn sd-btn-primary shrink-0">
+                  <span class="material-symbols-outlined text-[16px]">arrow_upward</span>Send
+                </button>
+              </div>
+            </div>
           </div>
           <div class="flex items-center justify-between font-mono text-[10px] text-outline">
             <span id="composer-hint">Streaming via /llamaccp/v1/chat/completions</span>
@@ -202,6 +256,16 @@ tailwind.config = {
             <input id="param-max-tokens" type="number" step="64" min="-1" max="65536" class="rounded-[3px] border border-outline-variant/40 bg-surface-container-lowest px-2 py-1 text-white"/>
           </label>
           <label class="flex flex-col gap-1 col-span-2">
+            <span class="text-outline text-[10px]">Reasoning Mode</span>
+            <select id="param-reasoning" class="rounded-[3px] border border-outline-variant/40 bg-surface-container-lowest px-2 py-1 text-white">
+              <option value="default">Default (model)</option>
+              <option value="off">Off (disable thinking)</option>
+              <option value="low">Low</option>
+              <option value="medium">Medium</option>
+              <option value="high">High</option>
+            </select>
+          </label>
+          <label class="flex flex-col gap-1 col-span-2">
             <span class="text-outline text-[10px]">Seed (-1 = random)</span>
             <input id="param-seed" type="number" step="1" min="-1" class="rounded-[3px] border border-outline-variant/40 bg-surface-container-lowest px-2 py-1 text-white"/>
           </label>
@@ -217,6 +281,23 @@ tailwind.config = {
   </div>
 
   <div id="toast" class="toast hidden" role="status"></div>
+
+  <!-- In-page system message modal -->
+  <div id="system-modal" class="hidden fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4" role="dialog" aria-modal="true">
+    <div class="w-full max-w-lg rounded-lg border border-outline-variant/40 bg-surface-container-low p-4 shadow-xl">
+      <div class="flex items-center justify-between">
+        <h3 class="font-display text-sm font-semibold text-white">System Message</h3>
+        <button id="sys-modal-close" type="button" class="text-outline hover:text-white">
+          <span class="material-symbols-outlined text-[18px]">close</span>
+        </button>
+      </div>
+      <textarea id="sys-modal-input" rows="5" placeholder="You are a helpful assistant." class="mt-3 w-full rounded-[3px] border border-outline-variant/40 bg-surface-container-lowest p-2.5 font-mono text-xs text-white placeholder:text-outline focus:border-badge-checkpoint focus:outline-none"></textarea>
+      <div class="mt-3 flex justify-end gap-2">
+        <button id="sys-modal-cancel" type="button" class="sd-btn">Cancel</button>
+        <button id="sys-modal-save" type="button" class="sd-btn sd-btn-primary">Save</button>
+      </div>
+    </div>
+  </div>
 
   <!-- In-page confirm modal -->
   <div id="confirm-modal" class="hidden fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4" role="dialog" aria-modal="true">
@@ -238,13 +319,14 @@ tailwind.config = {
 
   const DEFAULT_PARAMS = {
     system: 'You are a helpful, concise AI assistant.',
-    temperature: 0.7,
-    top_p: 0.9,
+    temperature: 0.8,
+    top_p: 0.95,
     top_k: 40,
     min_p: 0.05,
-    repeat_penalty: 1.1,
+    repeat_penalty: 1.0,
     max_tokens: 2048,
     seed: -1,
+    reasoning: 'default',
     stream: true,
   };
 
@@ -252,6 +334,8 @@ tailwind.config = {
   let activeId = null;
   let params = { ...DEFAULT_PARAMS };
   let activeModelName = '';
+  let activeMmproj = '';
+  let pendingAttachments = [];
   let abortCtrl = null;
   let isGenerating = false;
 
@@ -319,21 +403,43 @@ tailwind.config = {
       repeat_penalty: Number($('param-repeat').value),
       max_tokens: Number($('param-max-tokens').value),
       seed: Number($('param-seed').value),
+      reasoning: $('param-reasoning').value || 'default',
       stream: $('param-stream').checked,
     };
+    syncReasoningUi();
     try { localStorage.setItem(STORAGE_PARAMS, JSON.stringify(params)); } catch {}
+  }
+
+  function syncReasoningUi() {
+    const mode = params.reasoning || 'default';
+    const labels = { default: 'Default', off: 'Off', low: 'Low', medium: 'Medium', high: 'High' };
+    $('plus-reasoning-val').textContent = labels[mode] || 'Default';
+    document.querySelectorAll('.reasoning-opt').forEach((b) => {
+      const active = b.getAttribute('data-val') === mode;
+      b.className = `reasoning-opt rounded-[3px] border px-1 py-1 text-[10px] ${active ? 'border-badge-checkpoint bg-badge-checkpoint/25 text-white' : 'border-outline-variant/30 text-outline hover:border-badge-checkpoint hover:text-white'}`;
+    });
+    const pill = $('reasoning-pill');
+    if (mode === 'default') {
+      pill.classList.add('hidden');
+    } else {
+      pill.textContent = `Reasoning: ${labels[mode] || mode}`;
+      pill.classList.remove('hidden');
+    }
+    $('composer-think-tag').classList.toggle('hidden', mode === 'off');
   }
 
   function syncParamsToUi() {
     $('param-system').value = params.system ?? '';
-    $('param-temp').value = params.temperature ?? 0.7;
-    $('param-top-p').value = params.top_p ?? 0.9;
+    $('param-temp').value = params.temperature ?? 0.8;
+    $('param-top-p').value = params.top_p ?? 0.95;
     $('param-top-k').value = params.top_k ?? 40;
     $('param-min-p').value = params.min_p ?? 0.05;
-    $('param-repeat').value = params.repeat_penalty ?? 1.1;
+    $('param-repeat').value = params.repeat_penalty ?? 1.0;
     $('param-max-tokens').value = params.max_tokens ?? 2048;
     $('param-seed').value = params.seed ?? -1;
+    $('param-reasoning').value = params.reasoning ?? 'default';
     $('param-stream').checked = params.stream !== false;
+    syncReasoningUi();
   }
 
   function currentConv() {
@@ -420,7 +526,18 @@ tailwind.config = {
 
   function renderConvList() {
     const el = $('conv-list');
-    el.innerHTML = conversations.map((c) => {
+    const q = ($('conv-search')?.value || '').trim().toLowerCase();
+    const visible = q
+      ? conversations.filter((c) => {
+          if ((c.title || '').toLowerCase().includes(q)) return true;
+          return (c.messages || []).some((m) => String(m.content || '').toLowerCase().includes(q));
+        })
+      : conversations;
+    if (!visible.length) {
+      el.innerHTML = '<div class="py-4 text-center font-mono text-[10px] text-outline">No matching conversations</div>';
+      return;
+    }
+    el.innerHTML = visible.map((c) => {
       const active = c.id === activeId;
       return `<div class="group flex items-center gap-1 rounded-[3px] border px-2 py-1.5 cursor-pointer ${active ? 'border-badge-checkpoint bg-badge-checkpoint/15 text-white' : 'border-transparent hover:bg-surface-container-low text-on-surface-variant'}" data-cid="${esc(c.id)}">
         <span class="flex-1 truncate font-mono text-[11px]">${esc(c.title || 'New Chat')}</span>
@@ -463,12 +580,20 @@ tailwind.config = {
       const isUser = m.role === 'user';
       const { reasoning, body } = isUser ? { reasoning: '', body: m.content } : splitThinking(m.content, m.reasoning);
       const isLastAssistant = !isUser && idx === msgs.length - 1;
+      const atts = Array.isArray(m.attachments) ? m.attachments : [];
+      const attHtml = atts.length ? `<div class="mb-2 flex flex-wrap gap-2">${atts.map((a) => {
+        if (a.type === 'image' && a.dataUrl) {
+          return `<img src="${esc(a.dataUrl)}" alt="${esc(a.name)}" class="max-h-40 rounded border border-outline-variant/40 object-contain bg-black/30"/>`;
+        }
+        return `<span class="inline-flex items-center gap-1 rounded-[3px] border border-outline-variant/40 bg-surface-container-lowest px-2 py-0.5 font-mono text-[10px] text-secondary"><span class="material-symbols-outlined text-[13px]">description</span>${esc(a.name)}</span>`;
+      }).join('')}</div>` : '';
       return `<div class="flex flex-col gap-1.5 ${isUser ? 'items-end' : 'items-start'}">
         <div class="flex items-center gap-2 font-mono text-[10px] text-outline">
           <span class="${isUser ? 'text-primary' : 'text-secondary'} uppercase">${isUser ? 'You' : esc(m.model || activeModelName || 'Assistant')}</span>
           ${m.timings ? `<span>· ${esc(m.timings)}</span>` : ''}
         </div>
         <div class="${isUser ? 'max-w-[85%] rounded-lg border border-badge-checkpoint/40 bg-badge-checkpoint/15 px-3.5 py-2.5 text-sm text-white whitespace-pre-wrap' : 'w-full rounded-lg border border-outline-variant/30 bg-surface-container-low px-4 py-3'}">
+          ${attHtml}
           ${reasoning ? `<details class="mb-2.5 rounded-[3px] border border-outline-variant/30 bg-surface-container-lowest/80 px-2.5 py-1.5">
             <summary class="cursor-pointer font-mono text-[11px] text-outline hover:text-white select-none">Thought process</summary>
             <div class="mt-2 font-mono text-[11px] text-on-surface-variant whitespace-pre-wrap leading-relaxed">${esc(reasoning)}</div>
@@ -539,36 +664,126 @@ tailwind.config = {
       const srv = d.server || {};
       const running = Boolean(srv.running);
       activeModelName = srv.model?.name || '';
+      activeMmproj = srv.model?.mmproj_filename || '';
       $('srv-dot').className = `w-2 h-2 rounded-full shrink-0 ${running ? (srv.healthy ? 'bg-status-active' : 'bg-status-warning animate-pulse') : 'bg-outline'}`;
       $('srv-label').textContent = running
-        ? `${activeModelName || 'Model'} · :${srv.port}`
+        ? `${activeModelName || 'Model'}${activeMmproj ? ` + ${activeMmproj}` : ''} · :${srv.port}`
         : 'No model loaded';
       $('no-model-banner').classList.toggle('hidden', running);
+      $('composer-model-pill').classList.toggle('hidden', !running);
+      if (running) {
+        $('composer-model-name').textContent = activeModelName || 'Model';
+        $('composer-vision-tag').classList.toggle('hidden', !activeMmproj);
+      }
     } catch {
       $('srv-label').textContent = 'Status unavailable';
     }
+  }
+
+  function renderAttachments() {
+    const bar = $('attachment-bar');
+    const clearBtn = $('menu-clear-files');
+    if (!pendingAttachments.length) {
+      bar.classList.add('hidden');
+      bar.innerHTML = '';
+      clearBtn.classList.add('hidden');
+      return;
+    }
+    bar.classList.remove('hidden');
+    clearBtn.classList.remove('hidden');
+    bar.innerHTML = pendingAttachments.map((a, idx) => {
+      if (a.type === 'image') {
+        return `<div class="relative group rounded border border-outline-variant/40 bg-surface-container-low p-1 flex items-center gap-1.5">
+          <img src="${esc(a.dataUrl)}" alt="${esc(a.name)}" class="h-10 w-10 rounded object-cover"/>
+          <span class="font-mono text-[10px] text-white max-w-[110px] truncate">${esc(a.name)}</span>
+          <button type="button" class="att-rm text-outline hover:text-status-alert px-0.5" data-idx="${idx}" title="Remove">×</button>
+        </div>`;
+      }
+      return `<div class="rounded border border-outline-variant/40 bg-surface-container-low px-2 py-1 flex items-center gap-1.5 font-mono text-[10px]">
+        <span class="material-symbols-outlined text-[14px] text-secondary">description</span>
+        <span class="text-white max-w-[140px] truncate">${esc(a.name)}</span>
+        <button type="button" class="att-rm text-outline hover:text-status-alert px-0.5" data-idx="${idx}" title="Remove">×</button>
+      </div>`;
+    }).join('');
+    bar.querySelectorAll('.att-rm').forEach((b) => {
+      b.onclick = () => {
+        pendingAttachments.splice(Number(b.getAttribute('data-idx')), 1);
+        renderAttachments();
+      };
+    });
+  }
+
+  async function handleFiles(fileList) {
+    const files = Array.from(fileList || []);
+    for (const f of files) {
+      if (f.type.startsWith('image/')) {
+        const dataUrl = await new Promise((resolve, reject) => {
+          const r = new FileReader();
+          r.onload = () => resolve(String(r.result || ''));
+          r.onerror = () => reject(new Error('Failed to read image'));
+          r.readAsDataURL(f);
+        });
+        pendingAttachments.push({ type: 'image', name: f.name || 'image.png', mime: f.type, dataUrl });
+      } else {
+        if (f.size > 512 * 1024) {
+          notify(`${f.name} is larger than 512 KB`, true);
+          continue;
+        }
+        const textContent = await f.text();
+        pendingAttachments.push({ type: 'text', name: f.name || 'file.txt', mime: f.type || 'text/plain', textContent });
+      }
+    }
+    renderAttachments();
   }
 
   async function sendMessage(overrideText = null) {
     if (isGenerating) return;
     const input = $('chat-input');
     const text = (overrideText !== null ? overrideText : input.value).trim();
-    if (!text) return;
+    const atts = overrideText === null ? pendingAttachments.slice() : [];
+    if (!text && !atts.length) return;
 
     const conv = currentConv();
     if (!conv.messages.length) {
-      conv.title = text.slice(0, 40) + (text.length > 40 ? '…' : '');
+      const seedTitle = text || atts.map((a) => a.name).join(', ');
+      conv.title = seedTitle.slice(0, 40) + (seedTitle.length > 40 ? '…' : '');
       renderConvList();
     }
-    conv.messages.push({ role: 'user', content: text });
+    conv.messages.push({
+      role: 'user',
+      content: text,
+      ...(atts.length ? { attachments: atts } : {}),
+    });
     conv.updatedAt = Date.now();
     if (overrideText === null) {
       input.value = '';
+      pendingAttachments = [];
+      renderAttachments();
       autoResizeInput();
     }
     saveConversations();
     renderMessages();
     await generateReply();
+  }
+
+  function _formatMessageForApi(m) {
+    const atts = Array.isArray(m.attachments) ? m.attachments : [];
+    const textAtts = atts.filter((a) => a.type === 'text' && a.textContent != null);
+    const imgAtts = atts.filter((a) => a.type === 'image' && a.dataUrl);
+    let text = String(m.content || '');
+    if (textAtts.length) {
+      const blocks = textAtts.map((a) => `[Attached file: ${a.name}]\n\`\`\`\n${a.textContent}\n\`\`\``).join('\n\n');
+      text = text ? `${blocks}\n\n${text}` : blocks;
+    }
+    if (imgAtts.length) {
+      const parts = [];
+      if (text) parts.push({ type: 'text', text });
+      for (const img of imgAtts) {
+        parts.push({ type: 'image_url', image_url: { url: img.dataUrl } });
+      }
+      return { role: m.role, content: parts };
+    }
+    return { role: m.role, content: text };
   }
 
   async function generateReply() {
@@ -580,7 +795,7 @@ tailwind.config = {
       payloadMessages.push({ role: 'system', content: params.system.trim() });
     }
     for (const m of conv.messages) {
-      payloadMessages.push({ role: m.role, content: m.content });
+      payloadMessages.push(_formatMessageForApi(m));
     }
 
     const body = {
@@ -595,6 +810,11 @@ tailwind.config = {
     };
     if (params.max_tokens > 0) body.max_tokens = params.max_tokens;
     if (params.seed >= 0) body.seed = params.seed;
+    if (params.reasoning === 'off') {
+      body.chat_template_kwargs = { enable_thinking: false };
+    } else if (params.reasoning && params.reasoning !== 'default') {
+      body.reasoning_effort = params.reasoning;
+    }
 
     const assistantMsg = { role: 'assistant', content: '', reasoning: '', model: activeModelName || 'llama.cpp', timings: '' };
     conv.messages.push(assistantMsg);
@@ -753,8 +973,79 @@ tailwind.config = {
   document.querySelectorAll('.prompt-chip').forEach((btn) => {
     btn.onclick = () => void sendMessage(btn.getAttribute('data-prompt'));
   });
-  ['param-system', 'param-temp', 'param-top-p', 'param-top-k', 'param-min-p', 'param-repeat', 'param-max-tokens', 'param-seed', 'param-stream'].forEach((id) => {
+  ['param-system', 'param-temp', 'param-top-p', 'param-top-k', 'param-min-p', 'param-repeat', 'param-max-tokens', 'param-seed', 'param-reasoning', 'param-stream'].forEach((id) => {
     $(id).addEventListener('change', saveParams);
+  });
+
+  $('conv-search').addEventListener('input', renderConvList);
+
+  // Composer + menu
+  const closePlusMenu = () => {
+    $('plus-menu').classList.add('hidden');
+    $('btn-plus').setAttribute('aria-expanded', 'false');
+  };
+  $('btn-plus').onclick = (e) => {
+    e.stopPropagation();
+    const open = $('plus-menu').classList.toggle('hidden');
+    $('btn-plus').setAttribute('aria-expanded', String(!open));
+  };
+  document.addEventListener('click', (e) => {
+    if (!e.target.closest('#plus-menu') && !e.target.closest('#btn-plus')) closePlusMenu();
+  });
+  document.querySelectorAll('.reasoning-opt').forEach((btn) => {
+    btn.onclick = () => {
+      $('param-reasoning').value = btn.getAttribute('data-val') || 'default';
+      saveParams();
+      closePlusMenu();
+    };
+  });
+  $('menu-add-files').onclick = () => {
+    closePlusMenu();
+    $('file-picker').click();
+  };
+  $('file-picker').onchange = async (e) => {
+    await handleFiles(e.target.files);
+    e.target.value = '';
+  };
+  $('menu-clear-files').onclick = () => {
+    pendingAttachments = [];
+    renderAttachments();
+    closePlusMenu();
+  };
+  $('menu-system-msg').onclick = () => {
+    closePlusMenu();
+    $('sys-modal-input').value = $('param-system').value;
+    $('system-modal').classList.remove('hidden');
+    $('sys-modal-input').focus();
+  };
+  const closeSysModal = () => $('system-modal').classList.add('hidden');
+  $('sys-modal-close').onclick = closeSysModal;
+  $('sys-modal-cancel').onclick = closeSysModal;
+  $('sys-modal-save').onclick = () => {
+    $('param-system').value = $('sys-modal-input').value;
+    saveParams();
+    closeSysModal();
+    notify('System message updated');
+  };
+
+  // Drag & drop + clipboard image paste
+  const composerBox = $('composer-box');
+  composerBox.addEventListener('dragover', (e) => {
+    e.preventDefault();
+    composerBox.classList.add('border-badge-checkpoint');
+  });
+  composerBox.addEventListener('dragleave', () => {
+    composerBox.classList.remove('border-badge-checkpoint');
+  });
+  composerBox.addEventListener('drop', (e) => {
+    e.preventDefault();
+    composerBox.classList.remove('border-badge-checkpoint');
+    if (e.dataTransfer?.files?.length) void handleFiles(e.dataTransfer.files);
+  });
+  $('chat-input').addEventListener('paste', (e) => {
+    const items = Array.from(e.clipboardData?.items || []);
+    const imgs = items.filter((it) => it.type.startsWith('image/')).map((it) => it.getAsFile()).filter(Boolean);
+    if (imgs.length) void handleFiles(imgs);
   });
 
   loadState();
