@@ -696,6 +696,10 @@ def _extract_quant(filename: str) -> str:
     return m.group(1).upper() if m else ""
 
 
+def _is_mmproj_filename(filename: str) -> bool:
+    return "mmproj" in (filename or "").lower()
+
+
 def _read_sidecar_card(model_abs_path: str) -> dict | None:
     folder = os.path.dirname(model_abs_path)
     stem = os.path.splitext(model_abs_path)[0]
@@ -770,6 +774,7 @@ def _list_local_models() -> list[dict]:
                 "repo_id": repo_id,
                 "has_card": bool(card.get("readme") or repo_id or has_local_readme),
                 "sharded": bool(m),
+                "is_mmproj": _is_mmproj_filename(fname),
             })
 
     ollama_root = get_ollama_models_dir()
@@ -801,6 +806,7 @@ def _list_local_models() -> list[dict]:
                     "repo_id": repo_id,
                     "has_card": bool(card.get("readme") or hf_repo),
                     "sharded": False,
+                    "is_mmproj": False,
                 })
     return items
 
@@ -1671,6 +1677,13 @@ def api_server_load():
     if isinstance(data.get("options"), dict):
         opts.update(data["options"])
 
+    mmproj_path = str(data.get("mmproj_path") or opts.pop("mmproj_path", "") or "").strip()
+    full_mmproj = None
+    if mmproj_path:
+        _, full_mmproj = _resolve_model_path(mmproj_path)
+        if not full_mmproj:
+            return jsonify({"ok": False, "error": "Selected mmproj file does not exist"}), 404
+
     _stop_server_process()
     port = _pick_free_port()
     if rel_path.startswith("@ollama/"):
@@ -1700,6 +1713,8 @@ def api_server_load():
     rf = str(opts.get("reasoning_format") or "").strip()
     if rf and rf != "none":
         cmd.extend(["--reasoning-format", rf])
+    if full_mmproj:
+        cmd.extend(["--mmproj", full_mmproj])
     extra = str(opts.get("extra_args") or "").strip()
     if extra:
         cmd.extend(shlex.split(extra))
@@ -1735,6 +1750,8 @@ def api_server_load():
             "name": alias,
             "filename": os.path.basename(full_model),
             "rel_path": rel_path.replace("\\", "/"),
+            "mmproj_filename": os.path.basename(full_mmproj) if full_mmproj else "",
+            "mmproj_rel_path": mmproj_path.replace("\\", "/") if full_mmproj else "",
         }
         _server_options = opts
         _server_started_at = time.time()

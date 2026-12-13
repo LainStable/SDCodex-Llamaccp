@@ -228,6 +228,17 @@ tailwind.config = {
                 <span class="text-outline">Jinja (--jinja)</span>
               </label>
             </div>
+            <div class="mt-2.5 font-mono text-[11px]">
+              <label class="flex flex-col gap-1">
+                <div class="flex items-center justify-between gap-2">
+                  <span class="text-outline text-[10px]">Vision Projector (--mmproj, optional)</span>
+                  <span id="mmproj-hint" class="text-[10px] text-secondary"></span>
+                </div>
+                <select id="opt-mmproj" class="rounded-[3px] border border-outline-variant/40 bg-surface-container-lowest px-2.5 py-1.5 font-mono text-[11px] text-white">
+                  <option value="">None (text-only)</option>
+                </select>
+              </label>
+            </div>
             <div class="mt-2.5 flex flex-col sm:flex-row gap-2">
               <input id="opt-extra" type="text" placeholder="Extra llama-server flags (e.g. --rope-scaling linear)" class="flex-1 rounded-[3px] border border-outline-variant/40 bg-surface-container-lowest px-2.5 py-1.5 font-mono text-[11px] text-white placeholder:text-outline"/>
               <button id="btn-load-model" type="button" class="sd-btn sd-btn-primary justify-center">
@@ -287,6 +298,7 @@ tailwind.config = {
   let hfModels = [];
   let selectedLocal = null;
   let selectedHf = null;
+  let currentServer = null;
   let dlTimer = 0;
 
   const $ = (id) => document.getElementById(id);
@@ -524,10 +536,12 @@ tailwind.config = {
     try {
       const d = await apiJson('/llamaccp/api/status');
       const srv = d.server || {};
+      currentServer = srv;
       const running = Boolean(srv.running);
       $('srv-dot').className = `w-2 h-2 rounded-full ${running ? (srv.healthy ? 'bg-status-active' : 'bg-status-warning animate-pulse') : 'bg-outline'}`;
+      const mmprojNote = srv.model?.mmproj_filename ? ` + ${srv.model.mmproj_filename}` : '';
       $('srv-label').textContent = running
-        ? `${srv.model?.name || 'Model'} · :${srv.port}`
+        ? `${srv.model?.name || 'Model'}${mmprojNote} · :${srv.port}`
         : (d.llama_server_available ? 'llama.cpp ready · no model loaded' : 'llama-server binary missing');
       $('btn-stop-top').classList.toggle('hidden', !running);
       $('btn-connect-assistant').disabled = !running;
@@ -615,7 +629,10 @@ tailwind.config = {
         return `<button type="button" data-rel="${esc(m.rel_path)}" class="local-item w-full text-left rounded-[3px] border p-2.5 transition-colors ${active ? 'border-badge-checkpoint bg-badge-checkpoint/15' : 'border-outline-variant/25 bg-surface-container-lowest/70 hover:border-outline-variant/60'}">
           <div class="flex items-center justify-between gap-2">
             <span class="font-mono text-xs text-white font-medium truncate">${esc(m.name)}</span>
-            ${m.quant ? `<span class="rounded-[3px] bg-badge-sdxl/20 border border-badge-sdxl/40 px-1.5 py-0.5 font-mono text-[10px] text-secondary">${esc(m.quant)}</span>` : ''}
+            <div class="flex items-center gap-1 shrink-0">
+              ${m.is_mmproj ? `<span class="rounded-[3px] bg-badge-checkpoint/20 border border-badge-checkpoint/40 px-1.5 py-0.5 font-mono text-[10px] text-primary">MMPROJ</span>` : ''}
+              ${m.quant ? `<span class="rounded-[3px] bg-badge-sdxl/20 border border-badge-sdxl/40 px-1.5 py-0.5 font-mono text-[10px] text-secondary">${esc(m.quant)}</span>` : ''}
+            </div>
           </div>
           <div class="mt-1 flex items-center justify-between font-mono text-[10px] text-outline">
             <span class="truncate">${esc(m.repo_id || m.rel_path)}</span>
@@ -654,6 +671,81 @@ tailwind.config = {
     }
   }
 
+  function _dirOf(relPath) {
+    const idx = String(relPath || '').lastIndexOf('/');
+    return idx >= 0 ? relPath.slice(0, idx) : '';
+  }
+
+  function _looksLikeVisionModel(m) {
+    const text = `${m?.name || ''} ${m?.repo_id || ''} ${m?.rel_path || ''}`;
+    return /(?:^|[^a-z0-9])(vl|vision|llava|pixtral|minicpm-v|internvl|smolvlm|moondream|paligemma|idefics|cogvlm|molmo|gemma-?3|janus)(?:[^a-z0-9]|$)/i.test(text);
+  }
+
+  function populateMmprojSelect(m) {
+    const sel = $('opt-mmproj');
+    const hint = $('mmproj-hint');
+    sel.innerHTML = '<option value="">None (text-only)</option>';
+    hint.textContent = '';
+
+    const candidates = localModels.filter((x) => x.rel_path !== m.rel_path && x.source !== 'ollama');
+    const mDir = _dirOf(m.rel_path);
+    const sameRepo = [];
+    const sameDir = [];
+    const otherMmproj = [];
+    const otherGguf = [];
+
+    for (const x of candidates) {
+      const isProj = Boolean(x.is_mmproj || /mmproj|projector/i.test(x.name));
+      if (isProj) {
+        if (m.repo_id && x.repo_id && x.repo_id === m.repo_id) {
+          sameRepo.push(x);
+        } else if (mDir && _dirOf(x.rel_path) === mDir) {
+          sameDir.push(x);
+        } else {
+          otherMmproj.push(x);
+        }
+      } else {
+        otherGguf.push(x);
+      }
+    }
+
+    const appendGroup = (label, list) => {
+      if (!list.length) return;
+      const grp = document.createElement('optgroup');
+      grp.label = label;
+      for (const x of list) {
+        const opt = document.createElement('option');
+        opt.value = x.rel_path;
+        opt.textContent = `${x.name} (${fmtBytes(x.size)})`;
+        grp.appendChild(opt);
+      }
+      sel.appendChild(grp);
+    };
+
+    appendGroup('Matched (Same Repo)', sameRepo);
+    appendGroup('Matched (Same Folder)', sameDir);
+    appendGroup('Other mmproj Files', otherMmproj);
+    appendGroup('Other GGUF Files', otherGguf);
+
+    if (currentServer && currentServer.running && currentServer.model && currentServer.model.rel_path === m.rel_path) {
+      sel.value = currentServer.model.mmproj_rel_path || '';
+      if (sel.value) hint.textContent = 'Currently loaded';
+      return;
+    }
+
+    if (!m.is_mmproj) {
+      if (sameRepo.length) {
+        sel.value = sameRepo[0].rel_path;
+        hint.textContent = 'Auto-matched from same repo';
+      } else if (sameDir.length) {
+        sel.value = sameDir[0].rel_path;
+        hint.textContent = 'Auto-matched from same folder';
+      } else if (_looksLikeVisionModel(m)) {
+        hint.textContent = otherMmproj.length ? 'Vision model — select its mmproj file' : 'Vision model — no mmproj file found locally';
+      }
+    }
+  }
+
   async function selectLocalModel(m) {
     selectedLocal = m;
     selectedHf = null;
@@ -664,7 +756,11 @@ tailwind.config = {
     $('hf-files-box').classList.add('hidden');
     $('det-title').textContent = m.name;
     $('det-sub').textContent = `${m.rel_path} · ${fmtBytes(m.size)}`;
-    $('det-badges').innerHTML = m.quant ? `<span class="rounded-[3px] bg-badge-sdxl/20 border border-badge-sdxl/40 px-2 py-0.5 font-mono text-[10px] text-secondary">${esc(m.quant)}</span>` : '';
+    $('det-badges').innerHTML = [
+      m.is_mmproj ? `<span class="rounded-[3px] bg-badge-checkpoint/20 border border-badge-checkpoint/40 px-2 py-0.5 font-mono text-[10px] text-primary">MMPROJ</span>` : '',
+      m.quant ? `<span class="rounded-[3px] bg-badge-sdxl/20 border border-badge-sdxl/40 px-2 py-0.5 font-mono text-[10px] text-secondary">${esc(m.quant)}</span>` : '',
+    ].join('');
+    populateMmprojSelect(m);
     $('det-card').innerHTML = '<p class="font-mono text-xs text-outline">Loading model card…</p>';
     $('det-hf-link').classList.add('hidden');
 
@@ -799,11 +895,12 @@ tailwind.config = {
         jinja: $('opt-jinja').checked,
         extra_args: $('opt-extra').value.trim(),
       };
-      notify(`Loading ${selectedLocal.name} with llama.cpp…`);
+      const mmprojPath = $('opt-mmproj').value || '';
+      notify(`Loading ${selectedLocal.name}${mmprojPath ? ' + mmproj' : ''} with llama.cpp…`);
       await apiJson('/llamaccp/api/server/load', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ model_path: selectedLocal.rel_path, options }),
+        body: JSON.stringify({ model_path: selectedLocal.rel_path, mmproj_path: mmprojPath, options }),
       });
       notify(`Loaded ${selectedLocal.name}`);
       await refreshStatus();
