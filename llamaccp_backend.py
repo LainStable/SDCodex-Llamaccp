@@ -202,6 +202,18 @@ def _model_roots() -> list[tuple[str, str]]:
     return roots
 
 
+def _hf_cache_repo_from_path(rel_path: str) -> str:
+    """Extract 'owner/repo' from a HuggingFace hub cache path (models--owner--repo)."""
+    for part in (rel_path or "").replace("\\", "/").split("/"):
+        if part.startswith("models--"):
+            rest = part[len("models--"):]
+            if "--" in rest:
+                owner, repo = rest.split("--", 1)
+                if owner and repo:
+                    return f"{owner}/{repo}"
+    return ""
+
+
 def _resolve_model_path(rel_path: str) -> tuple[str | None, str | None]:
     """Resolve a model rel_path across primary and secondary model directories."""
     rel = (rel_path or "").strip().replace("\\", "/")
@@ -211,15 +223,15 @@ def _resolve_model_path(rel_path: str) -> tuple[str | None, str | None]:
         sec = get_secondary_models_dir()
         if not sec or not os.path.isdir(sec):
             return None, None
-        root = os.path.realpath(sec)
+        root = os.path.abspath(sec)
         sub = rel[len("@secondary/"):]
     else:
-        root = os.path.realpath(get_models_dir())
+        root = os.path.abspath(get_models_dir())
         sub = rel
-    full = os.path.realpath(os.path.join(root, sub))
-    if os.path.commonpath((root, full)) != root or not os.path.isfile(full):
+    joined = os.path.abspath(os.path.join(root, sub))
+    if os.path.commonpath((root, joined)) != root or not os.path.isfile(joined):
         return None, None
-    return root, full
+    return root, os.path.realpath(joined)
 
 
 def get_config_dir() -> str:
@@ -635,17 +647,29 @@ def _list_local_models() -> list[dict]:
     for prefix, root in _model_roots():
         shard_sizes: dict[tuple[str, str], int] = {}
         all_gguf: list[str] = []
+        visited_dirs: set[tuple[int, int]] = set()
 
-        for dirpath, _, filenames in os.walk(root):
+        for dirpath, dirnames, filenames in os.walk(root, followlinks=True):
+            try:
+                dst = os.stat(dirpath)
+                key = (dst.st_dev, dst.st_ino)
+                if key in visited_dirs:
+                    dirnames[:] = []
+                    continue
+                visited_dirs.add(key)
+            except OSError:
+                dirnames[:] = []
+                continue
+
             for fname in sorted(filenames):
                 if fname.lower().endswith(".gguf"):
                     full = os.path.join(dirpath, fname)
                     all_gguf.append(full)
                     m = _SPLIT_SHARD_RE.match(fname)
                     if m:
-                        key = (dirpath, m.group("stem").lower())
+                        skey = (dirpath, m.group("stem").lower())
                         try:
-                            shard_sizes[key] = shard_sizes.get(key, 0) + os.path.getsize(full)
+                            shard_sizes[skey] = shard_sizes.get(skey, 0) + os.path.getsize(full)
                         except OSError:
                             pass
 
@@ -665,6 +689,8 @@ def _list_local_models() -> list[dict]:
                 continue
             rel = prefix + os.path.relpath(full, root).replace("\\", "/")
             card = _read_sidecar_card(full) or {}
+            repo_id = card.get("repo_id") or _hf_cache_repo_from_path(rel)
+            has_local_readme = os.path.isfile(os.path.join(dirpath, "README.md"))
             items.append({
                 "name": fname,
                 "rel_path": rel,
@@ -672,8 +698,8 @@ def _list_local_models() -> list[dict]:
                 "size": total_size if total_size is not None else st.st_size,
                 "mtime": st.st_mtime,
                 "quant": _extract_quant(fname),
-                "repo_id": card.get("repo_id", ""),
-                "has_card": bool(card.get("readme") or card.get("repo_id")),
+                "repo_id": repo_id,
+                "has_card": bool(card.get("readme") or repo_id or has_local_readme),
                 "sharded": bool(m),
             })
     return items
@@ -992,12 +1018,23 @@ def api_local_model_card():
     rel = (request.args.get("path") or "").strip()
     if not rel:
         return jsonify({"ok": False, "error": "path is required"}), 400
-    _, full = _resolve_model_path(rel)
-    if not full:
+    root, full = _resolve_model_path(rel)
+    if not full or not root:
         return jsonify({"ok": False, "error": "Model file not found"}), 404
     card = _read_sidecar_card(full) or {}
-    repo_id = card.get("repo_id", "")
+    repo_id = card.get("repo_id") or _hf_cache_repo_from_path(rel)
     readme = card.get("readme", "")
+    if not readme:
+        sub_dir = os.path.dirname(rel[len("@secondary/"):] if rel.startswith("@secondary/") else rel)
+        for cand_dir in (os.path.join(root, sub_dir), os.path.dirname(full)):
+            local_readme = os.path.join(cand_dir, "README.md")
+            if os.path.isfile(local_readme):
+                try:
+                    with open(local_readme, encoding="utf-8", errors="replace") as f:
+                        readme = f.read()
+                    break
+                except OSError:
+                    pass
     if repo_id and not readme:
         try:
             r = requests.get(f"{HF_ENDPOINT}/{repo_id}/raw/main/README.md", headers=_hf_headers(), timeout=10)
@@ -1088,6 +1125,14 @@ def _match_hf_repo_for_local(rel_path: str, headers: dict[str, str], explicit_re
             payload.pop("siblings", None)
         return payload
 
+    # 0. If inside a HuggingFace hub cache (models--owner--repo), try that repo directly.
+    cache_repo = _hf_cache_repo_from_path(rel_path)
+    if cache_repo:
+        payload = _fetch_hf_card_payload(cache_repo, headers)
+        if payload:
+            payload.pop("siblings", None)
+            return payload
+
     parts = [p for p in rel_path.replace("\\", "/").split("/") if p]
     fname = parts[-1] if parts else rel_path
 
@@ -1173,7 +1218,10 @@ def api_scan_local_models():
         lookup_rel = rel[len("@secondary/"):] if rel.startswith("@secondary/") else rel
         payload = _match_hf_repo_for_local(lookup_rel, headers)
         if payload:
-            _write_sidecar_card(full, payload)
+            try:
+                _write_sidecar_card(full, payload)
+            except OSError as exc:
+                logger.warning("Could not write sidecar card for %s: %s", full, exc)
             matched += 1
         else:
             unmatched += 1
