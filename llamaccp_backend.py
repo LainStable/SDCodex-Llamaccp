@@ -1404,6 +1404,33 @@ def api_download_cancel():
 #  llama.cpp Server Lifecycle
 # --------------------------------------------------------------------------- #
 
+def _ensure_libgomp(extra_dirs: list[str] | None = None) -> bool:
+    """Install libgomp1 on Debian/Ubuntu containers if missing (needed by llama.cpp)."""
+    if ctypes.util.find_library("gomp"):
+        return True
+    candidates = [
+        "/usr/lib/x86_64-linux-gnu/libgomp.so.1",
+        "/usr/lib/aarch64-linux-gnu/libgomp.so.1",
+        "/usr/lib/libgomp.so.1",
+    ]
+    for d in extra_dirs or []:
+        if d:
+            candidates.append(os.path.join(d, "libgomp.so.1"))
+    if any(os.path.exists(p) for p in candidates):
+        return True
+    if hasattr(os, "geteuid") and os.geteuid() == 0 and shutil.which("apt-get"):
+        try:
+            res = subprocess.run(
+                ["sh", "-c", "apt-get update -qq && apt-get install -y -qq --no-install-recommends libgomp1"],
+                capture_output=True, text=True, timeout=60,
+            )
+            if res.returncode == 0:
+                return True
+        except Exception as exc:
+            logger.warning("Failed to auto-install libgomp1: %s", exc)
+    return False
+
+
 @llamaccp_api.post("/server/load")
 def api_server_load():
     global _server_proc, _server_port, _server_model, _server_options, _server_started_at
@@ -1462,8 +1489,10 @@ def api_server_load():
     _server_logs.clear()
     _server_logs.append(f"$ {' '.join(shlex.quote(c) for c in cmd)}")
 
-    env = os.environ.copy()
     lib_dirs = [os.path.dirname(bin_path), get_bin_dir()]
+    _ensure_libgomp(lib_dirs)
+
+    env = os.environ.copy()
     existing_ld = env.get("LD_LIBRARY_PATH", "")
     env["LD_LIBRARY_PATH"] = ":".join([d for d in lib_dirs if d] + ([existing_ld] if existing_ld else []))
 
@@ -1499,9 +1528,12 @@ def api_server_load():
         if proc.poll() is not None:
             tail = "\n".join(list(_server_logs)[-12:])
             _stop_server_process()
+            hint = ""
+            if "libgomp.so.1" in tail:
+                hint = "\n\nHint: libgomp1 is missing from the system/container. Update/rebuild the SDCodex Docker image or run `apt-get install -y libgomp1`."
             return jsonify({
                 "ok": False,
-                "error": f"llama-server exited with code {proc.returncode}:\n{tail}",
+                "error": f"llama-server exited with code {proc.returncode}:\n{tail}{hint}",
             }), 500
         try:
             r = requests.get(f"http://127.0.0.1:{port}/health", timeout=1.0)
