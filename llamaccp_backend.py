@@ -817,6 +817,18 @@ def _pick_free_port() -> int:
         return int(s.getsockname()[1])
 
 
+def _configured_server_bind() -> tuple[str, int]:
+    raw = (os.environ.get("LLAMACPP_API_PORT") or "").strip()
+    if raw:
+        try:
+            port = int(raw.split("/", 1)[0])
+            if 1 <= port <= 65535:
+                return "0.0.0.0", port
+        except ValueError:
+            pass
+    return "127.0.0.1", _pick_free_port()
+
+
 def _stop_server_process() -> None:
     global _server_proc, _server_port, _server_model, _server_started_at
     with _server_lock:
@@ -1685,7 +1697,7 @@ def api_server_load():
             return jsonify({"ok": False, "error": "Selected mmproj file does not exist"}), 404
 
     _stop_server_process()
-    port = _pick_free_port()
+    bind_host, port = _configured_server_bind()
     if rel_path.startswith("@ollama/"):
         alias = _ollama_display_info(rel_path[len("@ollama/"):])[0]
     else:
@@ -1694,7 +1706,7 @@ def api_server_load():
     cmd = [
         bin_path,
         "-m", full_model,
-        "--host", "127.0.0.1",
+        "--host", bind_host,
         "--port", str(port),
         "--alias", alias,
         "-c", str(int(opts.get("ctx_size") or 8192)),
@@ -1715,6 +1727,9 @@ def api_server_load():
         cmd.extend(["--reasoning-format", rf])
     if full_mmproj:
         cmd.extend(["--mmproj", full_mmproj])
+    api_key = (cfg.get("api_key") or os.environ.get("LLAMACPP_API_KEY") or "").strip()
+    if bind_host == "0.0.0.0" and api_key:
+        cmd.extend(["--api-key", api_key])
     extra = str(opts.get("extra_args") or "").strip()
     if extra:
         cmd.extend(shlex.split(extra))
@@ -1808,6 +1823,12 @@ def _active_upstream_port() -> int | None:
     return None
 
 
+def _upstream_auth_headers() -> dict[str, str]:
+    cfg = load_settings()
+    key = (cfg.get("api_key") or os.environ.get("LLAMACPP_API_KEY") or "").strip()
+    return {"Authorization": f"Bearer {key}"} if key else {}
+
+
 def _proxy_openai_post(subpath: str):
     port = _active_upstream_port()
     if port is None:
@@ -1826,7 +1847,9 @@ def _proxy_openai_post(subpath: str):
     url = f"http://127.0.0.1:{port}{subpath}"
     is_stream = bool(body.get("stream"))
     try:
-        upstream = requests.post(url, json=body, stream=is_stream, timeout=(10, 600))
+        upstream = requests.post(
+            url, json=body, headers=_upstream_auth_headers(), stream=is_stream, timeout=(10, 600)
+        )
     except requests.RequestException as exc:
         return jsonify({
             "error": {"message": f"llama-server connection failed: {exc}", "type": "server_error"}
@@ -1864,7 +1887,7 @@ def openai_models():
     if port is None:
         return jsonify({"object": "list", "data": []})
     try:
-        r = requests.get(f"http://127.0.0.1:{port}/v1/models", timeout=5)
+        r = requests.get(f"http://127.0.0.1:{port}/v1/models", headers=_upstream_auth_headers(), timeout=5)
         return Response(r.content, status=r.status_code, content_type=r.headers.get("Content-Type", "application/json"))
     except requests.RequestException as exc:
         return jsonify({"error": {"message": str(exc), "type": "server_error"}}), 502
