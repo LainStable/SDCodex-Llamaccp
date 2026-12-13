@@ -33,4 +33,6 @@ def init_plugin(app, db, plugin_info=None):
         app.register_blueprint(backend.llamaccp_api)
     if "llamaccp_openai" not in app.blueprints:
         app.register_blueprint(backend.llamaccp_openai)
+
+    backend.ensure_binary_installed_async()
     return True

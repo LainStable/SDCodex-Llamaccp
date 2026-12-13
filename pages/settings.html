@@ -72,10 +72,44 @@ tailwind.config = {
 
   <!-- llama.cpp Binary & Directories -->
   <section class="rounded-lg border border-outline-variant/30 bg-surface-container-low p-4 flex flex-col gap-3">
-    <h2 class="font-mono text-xs uppercase tracking-wider text-white font-semibold">llama.cpp Runtime &amp; Storage</h2>
+    <div class="flex flex-wrap items-center justify-between gap-2">
+      <h2 class="font-mono text-xs uppercase tracking-wider text-white font-semibold">llama.cpp Runtime &amp; Storage</h2>
+      <span id="gpu-badge" class="rounded-[3px] border border-outline-variant/30 bg-surface-container-lowest px-2 py-0.5 font-mono text-[10px] text-outline">Detecting GPU…</span>
+    </div>
+
+    <!-- Managed Binary Updater -->
+    <div class="rounded-[3px] border border-outline-variant/25 bg-surface-container-lowest p-3 flex flex-col gap-2.5 font-mono text-[11px]">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <div class="text-white font-semibold">Managed llama.cpp Binary</div>
+          <div id="bin-version-text" class="text-[10px] text-outline mt-0.5">Checking installed build…</div>
+        </div>
+        <div class="flex flex-wrap items-center gap-1.5">
+          <select id="bin-variant" class="rounded-[3px] border border-outline-variant/40 bg-surface-container-low px-2 py-1 text-[11px] text-white">
+            <option value="auto">Auto (GPU preferred)</option>
+            <option value="cuda-12.8">CUDA 12.8 (GPU)</option>
+            <option value="cuda-13.5">CUDA 13.5 (GPU)</option>
+            <option value="vulkan">Vulkan (GPU)</option>
+            <option value="cpu">CPU only</option>
+          </select>
+          <button id="btn-bin-check" type="button" class="sd-btn">Check for Updates</button>
+          <button id="btn-bin-install" type="button" class="sd-btn sd-btn-primary">Install / Update</button>
+        </div>
+      </div>
+      <div id="bin-progress-wrap" class="hidden">
+        <div class="flex items-center justify-between text-[10px] text-secondary mb-1">
+          <span id="bin-progress-detail">Downloading…</span>
+          <span id="bin-progress-pct">0%</span>
+        </div>
+        <div class="h-1.5 w-full rounded bg-surface-container-low overflow-hidden">
+          <div id="bin-progress-bar" class="h-full bg-badge-sdxl transition-all" style="width: 0%"></div>
+        </div>
+      </div>
+    </div>
+
     <label class="flex flex-col gap-1 font-mono text-[11px]">
-      <span class="text-outline text-[10px]">llama-server Binary Path (leave blank for auto-detect)</span>
-      <input id="cfg-bin" type="text" placeholder="/home/naked/ai/llama.cpp/build/bin/llama-server" class="rounded-[3px] border border-outline-variant/40 bg-surface-container-lowest px-3 py-1.5 text-white placeholder:text-outline focus:border-badge-checkpoint focus:outline-none"/>
+      <span class="text-outline text-[10px]">Custom llama-server Binary Path (optional override; leave blank to use managed binary)</span>
+      <input id="cfg-bin" type="text" placeholder="Auto-detected / managed binary" class="rounded-[3px] border border-outline-variant/40 bg-surface-container-lowest px-3 py-1.5 text-white placeholder:text-outline focus:border-badge-checkpoint focus:outline-none"/>
       <span id="cfg-resolved-bin" class="text-[10px] text-outline">Resolved: —</span>
     </label>
     <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 font-mono text-[11px]">
@@ -277,7 +311,78 @@ tailwind.config = {
     try { await navigator.clipboard.writeText(t); notify(`Copied ${t}`); } catch { notify(t); }
   };
 
+  async function refreshBinaryStatus() {
+    try {
+      const b = await apiJson('/llamaccp/api/binary/status');
+      const gpu = b.gpu || {};
+      const gpuLabel = gpu.cuda
+        ? `GPU: ${gpu.gpu_name || 'NVIDIA CUDA'}${gpu.driver ? ` (${gpu.driver})` : ''}`
+        : gpu.vulkan
+          ? 'GPU: Vulkan detected'
+          : 'CPU only (no GPU detected)';
+      $('gpu-badge').textContent = gpuLabel;
+      $('gpu-badge').className = `rounded-[3px] border px-2 py-0.5 font-mono text-[10px] ${
+        gpu.cuda || gpu.vulkan
+          ? 'border-status-active/50 bg-status-active/15 text-emerald-300'
+          : 'border-outline-variant/30 bg-surface-container-lowest text-outline'
+      }`;
+
+      $('bin-version-text').textContent = b.installed_tag
+        ? `Installed: ${b.installed_tag} (${b.installed_variant || 'unknown'})`
+        : (b.available ? `Using system/custom binary: ${b.bin_path}` : 'No managed llama.cpp binary installed yet.');
+
+      const progWrap = $('bin-progress-wrap');
+      if (b.downloading) {
+        progWrap.classList.remove('hidden');
+        const pct = b.total > 0 ? Math.min(100, Math.round((b.current * 100) / b.total)) : 0;
+        $('bin-progress-detail').textContent = b.detail || 'Downloading…';
+        $('bin-progress-pct').textContent = `${pct}%`;
+        $('bin-progress-bar').style.width = `${pct}%`;
+        $('btn-bin-install').disabled = true;
+        setTimeout(refreshBinaryStatus, 1000);
+      } else {
+        progWrap.classList.add('hidden');
+        $('btn-bin-install').disabled = false;
+        if (b.state === 'error' && b.error) {
+          $('bin-version-text').textContent = `Last install error: ${b.error}`;
+        }
+      }
+    } catch { /* ignore */ }
+  }
+
+  $('btn-bin-check').onclick = async () => {
+    const btn = $('btn-bin-check');
+    btn.disabled = true;
+    try {
+      const d = await apiJson('/llamaccp/api/binary/check', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ variant: $('bin-variant').value }),
+      });
+      if (d.update_available) {
+        $('bin-version-text').textContent = `Installed: ${d.installed_tag || 'none'} · Update available: ${d.latest_tag} (${d.latest_variant})`;
+        notify(`llama.cpp ${d.latest_tag} available`);
+      } else {
+        notify(`Up to date (${d.latest_tag})`);
+      }
+    } catch (e) { notify(e.message, true); }
+    finally { btn.disabled = false; }
+  };
+
+  $('btn-bin-install').onclick = async () => {
+    try {
+      await apiJson('/llamaccp/api/binary/install', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ variant: $('bin-variant').value }),
+      });
+      notify('Downloading llama.cpp binary…');
+      void refreshBinaryStatus();
+    } catch (e) { notify(e.message, true); }
+  };
+
   void loadSettings();
+  void refreshBinaryStatus();
 })();
 </script>
 </body>

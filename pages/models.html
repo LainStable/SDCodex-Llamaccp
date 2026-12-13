@@ -102,6 +102,12 @@ tailwind.config = {
     </div>
   </div>
 
+  <!-- llama.cpp Binary Install Banner (shown only if binary missing or downloading) -->
+  <div id="bin-banner" class="hidden rounded-lg border border-status-warning/40 bg-status-warning/10 px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 font-mono text-[11px]">
+    <span id="bin-banner-text" class="text-amber-200">llama-server binary not found.</span>
+    <button id="btn-install-bin-top" type="button" class="sd-btn sd-btn-primary py-1 px-2.5">Install llama.cpp (GPU)</button>
+  </div>
+
   <!-- Download Progress Banner -->
   <div id="dl-banner" class="hidden rounded-lg border border-badge-sdxl/40 bg-surface-container-low px-4 py-2.5">
     <div class="flex items-center justify-between gap-2 font-mono text-[11px]">
@@ -521,6 +527,24 @@ tailwind.config = {
       $('btn-connect-assistant').disabled = !running;
       $('openai-url-pill').textContent = d.openai_endpoints?.external || '/llamaccp/v1';
 
+      const bin = d.binary || {};
+      const binBanner = $('bin-banner');
+      if (bin.downloading) {
+        binBanner.classList.remove('hidden');
+        const pct = bin.total > 0 ? Math.min(100, Math.round((bin.current * 100) / bin.total)) : 0;
+        $('bin-banner-text').textContent = `${bin.detail || 'Installing llama.cpp…'} (${pct}%)`;
+        $('btn-install-bin-top').classList.add('hidden');
+        setTimeout(refreshStatus, 1500);
+      } else if (!d.llama_server_available) {
+        binBanner.classList.remove('hidden');
+        $('bin-banner-text').textContent = bin.error
+          ? `llama.cpp install failed: ${bin.error}`
+          : 'llama-server binary not found. Click to download the latest GPU-enabled llama.cpp release.';
+        $('btn-install-bin-top').classList.remove('hidden');
+      } else {
+        binBanner.classList.add('hidden');
+      }
+
       if (d.default_options && !window._optsInitialized) {
         window._optsInitialized = true;
         const o = d.default_options;
@@ -732,6 +756,18 @@ tailwind.config = {
       }
     } catch { /* ignore */ }
   }
+
+  $('btn-install-bin-top').onclick = async () => {
+    try {
+      await apiJson('/llamaccp/api/binary/install', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ variant: 'auto' }),
+      });
+      notify('Downloading llama.cpp binary…');
+      void refreshStatus();
+    } catch (e) { notify(e.message, true); }
+  };
 
   $('btn-dl-cancel').onclick = async () => {
     try {

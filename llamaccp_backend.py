@@ -4,15 +4,18 @@ from __future__ import annotations
 
 import atexit
 import collections
+import ctypes.util
 import hmac
 import json
 import logging
 import os
+import platform
 import re
 import shlex
 import shutil
 import socket
 import subprocess
+import tarfile
 import threading
 import time
 from urllib.parse import quote
@@ -46,6 +49,20 @@ _dl_state: dict = {
     "current": 0,
     "total": 0,
     "speed_bps": 0,
+    "detail": "",
+    "message": "",
+    "started_at": 0.0,
+    "error": "",
+}
+
+_bin_lock = threading.Lock()
+_bin_state: dict = {
+    "active": False,
+    "state": "idle",
+    "tag": "",
+    "variant": "",
+    "current": 0,
+    "total": 0,
     "detail": "",
     "message": "",
     "started_at": 0.0,
@@ -197,11 +214,39 @@ def save_settings(updates: dict) -> dict:
     return cfg
 
 
+def get_bin_dir() -> str:
+    d = os.path.join(get_config_dir(), "bin")
+    os.makedirs(d, exist_ok=True)
+    return d
+
+
+def _managed_bin_path() -> str:
+    return os.path.join(get_bin_dir(), "llama-server")
+
+
+def _bin_version_file() -> str:
+    return os.path.join(get_bin_dir(), "version.json")
+
+
+def _read_bin_version() -> dict:
+    path = _bin_version_file()
+    if os.path.isfile(path):
+        try:
+            with open(path, encoding="utf-8") as f:
+                raw = json.load(f)
+            if isinstance(raw, dict):
+                return raw
+        except Exception:
+            pass
+    return {}
+
+
 def resolve_llama_server_bin(cfg: dict | None = None) -> str:
     cfg = cfg or load_settings()
     candidates = [
         cfg.get("llama_server_bin", ""),
         os.environ.get("LLAMACPP_BIN", ""),
+        _managed_bin_path(),
         shutil.which("llama-server") or "",
         "/home/naked/ai/llama.cpp/build/bin/llama-server",
         "/usr/local/bin/llama-server",
@@ -213,6 +258,264 @@ def resolve_llama_server_bin(cfg: dict | None = None) -> str:
         if c and os.path.isfile(c) and os.access(c, os.X_OK):
             return c
     return ""
+
+
+def _detect_gpu() -> dict:
+    arch = "arm64" if platform.machine().lower() in ("aarch64", "arm64") else "x64"
+    cuda = False
+    vulkan = False
+    gpu_name = ""
+    driver = ""
+
+    smi = shutil.which("nvidia-smi")
+    if smi:
+        try:
+            res = subprocess.run(
+                [smi, "--query-gpu=name,driver_version", "--format=csv,noheader"],
+                capture_output=True, text=True, timeout=3,
+            )
+            if res.returncode == 0 and res.stdout.strip():
+                line = res.stdout.strip().splitlines()[0]
+                parts = [p.strip() for p in line.split(",", 1)]
+                gpu_name = parts[0] if parts else ""
+                driver = parts[1] if len(parts) > 1 else ""
+                cuda = True
+        except Exception:
+            pass
+
+    if not cuda:
+        cuda_libs = (
+            ctypes.util.find_library("cuda") or "",
+            "/usr/lib/x86_64-linux-gnu/libcuda.so.1",
+            "/usr/lib/aarch64-linux-gnu/libcuda.so.1",
+            "/usr/local/nvidia/lib64/libcuda.so.1",
+            "/dev/nvidia0",
+        )
+        cuda = any(p and os.path.exists(p) for p in cuda_libs)
+
+    if os.path.exists("/dev/dri/renderD128") and (
+        ctypes.util.find_library("vulkan") or os.path.exists("/usr/lib/x86_64-linux-gnu/libvulkan.so.1")
+    ):
+        vulkan = True
+
+    return {
+        "arch": arch,
+        "cuda": cuda,
+        "vulkan": vulkan,
+        "gpu_name": gpu_name,
+        "driver": driver,
+    }
+
+
+def _select_variant(requested: str = "auto", gpu_info: dict | None = None) -> str:
+    gpu_info = gpu_info or _detect_gpu()
+    arch = gpu_info["arch"]
+    req = (requested or "auto").strip().lower()
+    if req == "auto":
+        if gpu_info["cuda"]:
+            return "cuda-12.8-x64" if arch == "x64" else "cuda-13.5-arm64"
+        if gpu_info["vulkan"]:
+            return f"vulkan-{arch}"
+        return arch
+    if req in ("cuda", "cuda-12.8"):
+        return "cuda-12.8-x64" if arch == "x64" else "cuda-13.5-arm64"
+    if req == "cuda-13.5":
+        return f"cuda-13.5-{arch}"
+    if req == "vulkan":
+        return f"vulkan-{arch}"
+    if req == "cpu":
+        return arch
+    return req
+
+
+def _gh_headers() -> dict[str, str]:
+    headers = {"User-Agent": "SDCodex-Llamaccp/1.0", "Accept": "application/vnd.github+json"}
+    gh_tok = (os.environ.get("GITHUB_TOKEN") or "").strip()
+    if gh_tok:
+        headers["Authorization"] = f"Bearer {gh_tok}"
+    return headers
+
+
+def _fetch_latest_llamacpp_release(variant: str = "auto") -> dict:
+    gpu_info = _detect_gpu()
+    sel_variant = _select_variant(variant, gpu_info)
+    r = requests.get(
+        "https://api.github.com/repos/ggml-org/llama.cpp/releases",
+        params={"per_page": 10},
+        headers=_gh_headers(),
+        timeout=15,
+    )
+    r.raise_for_status()
+    releases = r.json()
+    for rel in releases if isinstance(releases, list) else []:
+        tag = str(rel.get("tag_name") or "")
+        if not re.match(r"^b\d+$", tag):
+            continue
+        assets = rel.get("assets") or []
+        main_name = f"llama-{tag}-bin-ubuntu-{sel_variant}.tar.gz"
+        cudart_name = f"cudart-llama-{tag}-bin-ubuntu-{sel_variant}.tar.gz"
+        main_asset = next((a for a in assets if a.get("name") == main_name), None)
+        if not main_asset:
+            continue
+        selected = [main_asset]
+        if sel_variant.startswith("cuda-"):
+            cudart_asset = next((a for a in assets if a.get("name") == cudart_name), None)
+            if cudart_asset:
+                selected.append(cudart_asset)
+        return {
+            "tag": tag,
+            "variant": sel_variant,
+            "release_url": rel.get("html_url", f"https://github.com/ggml-org/llama.cpp/releases/tag/{tag}"),
+            "assets": [
+                {"name": a["name"], "url": a["browser_download_url"], "size": int(a.get("size") or 0)}
+                for a in selected
+            ],
+            "gpu": gpu_info,
+        }
+    raise RuntimeError(f"No matching llama.cpp Ubuntu release found for variant '{sel_variant}'")
+
+
+def _extract_tarball_to_bin(tar_path: str, bin_dir: str) -> None:
+    stage_dir = os.path.join(bin_dir, "_stage")
+    if os.path.isdir(stage_dir):
+        shutil.rmtree(stage_dir, ignore_errors=True)
+    os.makedirs(stage_dir, exist_ok=True)
+    try:
+        with tarfile.open(tar_path, "r:gz") as tf:
+            members = []
+            for m in tf.getmembers():
+                # Reject path traversal or symlinks escaping stage_dir
+                norm = os.path.normpath(m.name)
+                if norm.startswith("..") or os.path.isabs(norm):
+                    continue
+                if m.issym() or m.islnk():
+                    target_norm = os.path.normpath(os.path.join(os.path.dirname(norm), m.linkname))
+                    if target_norm.startswith("..") or os.path.isabs(target_norm):
+                        continue
+                members.append(m)
+            tf.extractall(stage_dir, members=members)
+
+        # Copy binaries and shared libraries from wherever they live inside the archive into bin_dir
+        for root_dir, _, files in os.walk(stage_dir):
+            for fname in files:
+                src = os.path.join(root_dir, fname)
+                if fname == "llama-server" or fname.startswith("llama-") or ".so" in fname:
+                    dst = os.path.join(bin_dir, fname)
+                    if os.path.islink(src):
+                        linkto = os.readlink(src)
+                        if os.path.lexists(dst):
+                            os.remove(dst)
+                        os.symlink(linkto, dst)
+                    else:
+                        shutil.move(src, dst)
+                        if fname == "llama-server" or fname.startswith("llama-"):
+                            os.chmod(dst, 0o755)
+    finally:
+        shutil.rmtree(stage_dir, ignore_errors=True)
+
+
+def start_binary_install(variant: str = "auto") -> tuple[bool, str]:
+    with _bin_lock:
+        if _bin_state["active"]:
+            return False, "llama.cpp binary download already in progress"
+        _bin_state.update({
+            "active": True,
+            "state": "running",
+            "tag": "",
+            "variant": variant,
+            "current": 0,
+            "total": 0,
+            "detail": "Checking latest llama.cpp release…",
+            "message": "",
+            "started_at": time.time(),
+            "error": "",
+        })
+
+    def _worker():
+        bin_dir = get_bin_dir()
+        temp_files: list[str] = []
+        try:
+            rel = _fetch_latest_llamacpp_release(variant)
+            tag = rel["tag"]
+            sel_variant = rel["variant"]
+            assets = rel["assets"]
+            total_bytes = sum(a["size"] for a in assets)
+            with _bin_lock:
+                _bin_state.update({
+                    "tag": tag,
+                    "variant": sel_variant,
+                    "total": total_bytes,
+                    "detail": f"Downloading llama.cpp {tag} ({sel_variant})",
+                })
+
+            done_bytes = 0
+            for idx, asset in enumerate(assets):
+                tar_path = os.path.join(bin_dir, f".tmp_{asset['name']}")
+                temp_files.append(tar_path)
+                with _bin_lock:
+                    _bin_state["detail"] = f"Downloading {asset['name']} ({idx + 1}/{len(assets)})"
+                with requests.get(asset["url"], headers={"User-Agent": "SDCodex-Llamaccp/1.0"}, stream=True, timeout=(15, 120)) as resp:
+                    resp.raise_for_status()
+                    with open(tar_path, "wb") as out:
+                        for chunk in resp.iter_content(chunk_size=1024 * 1024):
+                            if not chunk:
+                                continue
+                            out.write(chunk)
+                            done_bytes += len(chunk)
+                            with _bin_lock:
+                                _bin_state["current"] = done_bytes
+
+            with _bin_lock:
+                _bin_state["detail"] = f"Extracting llama.cpp {tag}…"
+            for tar_path in temp_files:
+                _extract_tarball_to_bin(tar_path, bin_dir)
+
+            srv_bin = _managed_bin_path()
+            if not os.path.isfile(srv_bin):
+                raise RuntimeError("llama-server binary missing after archive extraction")
+            os.chmod(srv_bin, 0o755)
+
+            with open(_bin_version_file(), "w", encoding="utf-8") as vf:
+                json.dump({
+                    "tag": tag,
+                    "variant": sel_variant,
+                    "bin_path": srv_bin,
+                    "installed_at": time.time(),
+                }, vf, indent=2)
+
+            with _bin_lock:
+                _bin_state.update({
+                    "active": False,
+                    "state": "completed",
+                    "detail": f"Installed llama.cpp {tag} ({sel_variant})",
+                    "message": f"Installed llama.cpp {tag} ({sel_variant})",
+                })
+        except Exception as exc:
+            logger.warning("llama.cpp binary install failed: %s", exc)
+            with _bin_lock:
+                _bin_state.update({
+                    "active": False,
+                    "state": "error",
+                    "error": str(exc),
+                    "message": f"Binary install failed: {exc}",
+                })
+        finally:
+            for tf in temp_files:
+                try:
+                    if os.path.exists(tf):
+                        os.remove(tf)
+                except OSError:
+                    pass
+
+    threading.Thread(target=_worker, daemon=True, name="llamaccp-bin-install").start()
+    return True, "Started llama.cpp binary download"
+
+
+def ensure_binary_installed_async() -> None:
+    """Auto-download llama.cpp binaries on plugin init if none are found."""
+    if resolve_llama_server_bin():
+        return
+    start_binary_install("auto")
 
 
 def _resolve_hf_token(cfg: dict | None = None) -> str:
@@ -404,6 +707,29 @@ def _openai_base_urls() -> dict:
 #  Status, Task & Settings
 # --------------------------------------------------------------------------- #
 
+def _binary_status_snapshot() -> dict:
+    ver = _read_bin_version()
+    gpu = _detect_gpu()
+    bin_path = resolve_llama_server_bin()
+    with _bin_lock:
+        bstate = dict(_bin_state)
+    return {
+        "bin_path": bin_path,
+        "available": bool(bin_path),
+        "installed_tag": ver.get("tag", ""),
+        "installed_variant": ver.get("variant", ""),
+        "installed_at": ver.get("installed_at", 0),
+        "gpu": gpu,
+        "downloading": bool(bstate["active"]),
+        "state": bstate["state"],
+        "current": bstate["current"],
+        "total": bstate["total"],
+        "detail": bstate["detail"],
+        "message": bstate["message"],
+        "error": bstate["error"],
+    }
+
+
 @llamaccp_api.get("/status")
 def api_status():
     cfg = load_settings()
@@ -415,6 +741,7 @@ def api_status():
         "config_dir": get_config_dir(),
         "llama_server_bin": bin_path,
         "llama_server_available": bool(bin_path),
+        "binary": _binary_status_snapshot(),
         "api_key_set": bool((cfg.get("api_key") or os.environ.get("LLAMACPP_API_KEY") or "").strip()),
         "hf_token_set": bool(_resolve_hf_token(cfg)),
         "default_options": cfg.get("default_options", DEFAULT_OPTIONS),
@@ -427,18 +754,82 @@ def api_status():
 def api_task_status():
     with _dl_lock:
         dl = dict(_dl_state)
-    total = dl["total"] or 0
-    current = dl["current"] or 0
-    pct = f" ({int(current * 100 / total)}%)" if total > 0 else ""
+    if dl["active"]:
+        total = dl["total"] or 0
+        current = dl["current"] or 0
+        pct = f" ({int(current * 100 / total)}%)" if total > 0 else ""
+        return jsonify({
+            "active": True,
+            "state": dl["state"],
+            "current": current,
+            "total": total,
+            "detail": f"{dl['filename']}{pct}" if dl["filename"] else dl["detail"],
+            "message": dl["message"],
+            "started_at": dl["started_at"],
+        })
+    with _bin_lock:
+        bs = dict(_bin_state)
+    if bs["active"]:
+        total = bs["total"] or 0
+        current = bs["current"] or 0
+        pct = f" ({int(current * 100 / total)}%)" if total > 0 else ""
+        return jsonify({
+            "active": True,
+            "state": bs["state"],
+            "current": current,
+            "total": total,
+            "detail": f"{bs['detail']}{pct}",
+            "message": bs["message"],
+            "started_at": bs["started_at"],
+        })
     return jsonify({
-        "active": bool(dl["active"]),
-        "state": dl["state"],
-        "current": current,
-        "total": total,
-        "detail": f"{dl['filename']}{pct}" if dl["filename"] else dl["detail"],
-        "message": dl["message"],
-        "started_at": dl["started_at"],
+        "active": False,
+        "state": dl["state"] if dl["state"] != "idle" else bs["state"],
+        "current": 0,
+        "total": 0,
+        "detail": dl["detail"] or bs["detail"],
+        "message": dl["message"] or bs["message"],
+        "started_at": dl["started_at"] or bs["started_at"],
     })
+
+
+@llamaccp_api.get("/binary/status")
+def api_binary_status():
+    return jsonify({"ok": True, **_binary_status_snapshot()})
+
+
+@llamaccp_api.post("/binary/check")
+def api_binary_check():
+    data = request.get_json(silent=True) or {}
+    variant = (data.get("variant") or "auto").strip()
+    try:
+        rel = _fetch_latest_llamacpp_release(variant)
+    except Exception as exc:
+        return jsonify({"ok": False, "error": f"Failed to check llama.cpp releases: {exc}"}), 502
+    ver = _read_bin_version()
+    installed_tag = ver.get("tag", "")
+    update_available = bool(rel["tag"] and rel["tag"] != installed_tag)
+    return jsonify({
+        "ok": True,
+        "installed_tag": installed_tag,
+        "installed_variant": ver.get("variant", ""),
+        "latest_tag": rel["tag"],
+        "latest_variant": rel["variant"],
+        "update_available": update_available,
+        "release_url": rel["release_url"],
+        "total_size": sum(a["size"] for a in rel["assets"]),
+        "gpu": rel["gpu"],
+    })
+
+
+@llamaccp_api.post("/binary/install")
+def api_binary_install():
+    data = request.get_json(silent=True) or {}
+    variant = (data.get("variant") or "auto").strip()
+    ok, msg = start_binary_install(variant)
+    if not ok:
+        return jsonify({"ok": False, "error": msg}), 409
+    return jsonify({"ok": True, "message": msg, "binary": _binary_status_snapshot()})
 
 
 @llamaccp_api.get("/settings")
@@ -1057,6 +1448,11 @@ def api_server_load():
     _server_logs.clear()
     _server_logs.append(f"$ {' '.join(shlex.quote(c) for c in cmd)}")
 
+    env = os.environ.copy()
+    lib_dirs = [os.path.dirname(bin_path), get_bin_dir()]
+    existing_ld = env.get("LD_LIBRARY_PATH", "")
+    env["LD_LIBRARY_PATH"] = ":".join([d for d in lib_dirs if d] + ([existing_ld] if existing_ld else []))
+
     try:
         proc = subprocess.Popen(
             cmd,
@@ -1064,6 +1460,7 @@ def api_server_load():
             stderr=subprocess.STDOUT,
             text=True,
             bufsize=1,
+            env=env,
         )
     except OSError as exc:
         return jsonify({"ok": False, "error": f"Failed to launch llama-server: {exc}"}), 500
