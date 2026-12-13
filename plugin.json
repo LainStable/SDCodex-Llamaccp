@@ -1,7 +1,7 @@
 {
   "id": "llamaccp",
   "name": "llamaccp",
-  "version": "1.2.8",
+  "version": "1.2.9",
   "description": "Index, browse, and download HuggingFace GGUF models with model cards, run llama.cpp (llama-server) with configurable options, chat in a themed llama.cpp UI, and expose an internal/external OpenAI-compatible API.",
   "author": "LainStable",
   "repository": "https://github.com/LainStable/SDCodex-Llamaccp",
@@ -65,7 +65,7 @@
     "path": "/llamaccp/api/task",
     "page": "models",
     "actions": {
-      "stop": "/llamaccp/api/downloads/cancel"
+      "stop": "/llamaccp/api/task/stop"
     }
   },
   "assistant_actions": [

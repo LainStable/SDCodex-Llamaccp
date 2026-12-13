@@ -69,6 +69,18 @@ _bin_state: dict = {
     "error": "",
 }
 
+_load_lock = threading.Lock()
+_load_state: dict = {
+    "active": False,
+    "state": "idle",
+    "model_name": "",
+    "current": 0,
+    "total": 100,
+    "detail": "",
+    "message": "",
+    "started_at": 0.0,
+}
+
 DEFAULT_OPTIONS = {
     "ctx_size": 8192,
     "n_gpu_layers": 99,
@@ -847,9 +859,42 @@ def _stop_server_process() -> None:
                 proc.wait(timeout=3)
             except Exception:
                 pass
+    with _load_lock:
+        if _load_state["active"]:
+            _load_state["active"] = False
+            _load_state["state"] = "cancelled"
+            _load_state["message"] = "Model loading cancelled"
 
 
 atexit.register(_stop_server_process)
+
+
+def _update_load_progress_from_log(line: str) -> None:
+    low = line.lower()
+    with _load_lock:
+        if not _load_state["active"]:
+            return
+        cur = _load_state["current"]
+        if "loaded meta data" in low or "llama_model_loader" in low:
+            if cur < 25:
+                _load_state["current"] = 25
+                _load_state["message"] = "Reading GGUF metadata…"
+        elif "load_tensors" in low or "offloading" in low or "ggml_cuda" in low or "ggml_vulkan" in low:
+            if cur < 50:
+                _load_state["current"] = 50
+                _load_state["message"] = "Loading model tensors…"
+        elif "mtmd" in low or "clip_model_load" in low or "mmproj" in low:
+            if cur < 65:
+                _load_state["current"] = 65
+                _load_state["message"] = "Loading vision projector (mmproj)…"
+        elif "llama_context" in low or "kv_cache" in low or "kv self" in low:
+            if cur < 80:
+                _load_state["current"] = 80
+                _load_state["message"] = "Allocating KV cache & context…"
+        elif "server is listening" in low or "model loaded" in low:
+            if cur < 95:
+                _load_state["current"] = 95
+                _load_state["message"] = "Finalizing llama-server…"
 
 
 def _stream_process_logs(proc: subprocess.Popen) -> None:
@@ -861,6 +906,7 @@ def _stream_process_logs(proc: subprocess.Popen) -> None:
             line = raw_line.rstrip("\r\n")
             if line:
                 _server_logs.append(line)
+                _update_load_progress_from_log(line)
     except Exception:
         pass
 
@@ -983,15 +1029,45 @@ def api_task_status():
             "message": bs["message"],
             "started_at": bs["started_at"],
         })
+    with _load_lock:
+        ls = dict(_load_state)
+    if ls["active"]:
+        return jsonify({
+            "active": True,
+            "state": ls["state"],
+            "current": ls["current"],
+            "total": ls["total"],
+            "detail": ls["detail"],
+            "message": ls["message"],
+            "started_at": ls["started_at"],
+        })
     return jsonify({
         "active": False,
-        "state": dl["state"] if dl["state"] != "idle" else bs["state"],
+        "state": dl["state"] if dl["state"] != "idle" else (bs["state"] if bs["state"] != "idle" else ls["state"]),
         "current": 0,
         "total": 0,
-        "detail": dl["detail"] or bs["detail"],
-        "message": dl["message"] or bs["message"],
-        "started_at": dl["started_at"] or bs["started_at"],
+        "detail": dl["detail"] or bs["detail"] or ls["detail"],
+        "message": dl["message"] or bs["message"] or ls["message"],
+        "started_at": dl["started_at"] or bs["started_at"] or ls["started_at"],
     })
+
+
+@llamaccp_api.post("/task/stop")
+def api_task_stop():
+    with _dl_lock:
+        dl_active = bool(_dl_state["active"])
+    if dl_active:
+        _dl_cancel.set()
+        with _dl_lock:
+            _dl_state["state"] = "cancelling"
+            _dl_state["message"] = "Cancelling download…"
+        return jsonify({"ok": True})
+    with _load_lock:
+        load_active = bool(_load_state["active"])
+    if load_active:
+        _stop_server_process()
+        return jsonify({"ok": True})
+    return jsonify({"ok": True})
 
 
 @llamaccp_api.get("/binary/status")
@@ -1744,6 +1820,19 @@ def api_server_load():
     existing_ld = env.get("LD_LIBRARY_PATH", "")
     env["LD_LIBRARY_PATH"] = ":".join([d for d in lib_dirs if d] + ([existing_ld] if existing_ld else []))
 
+    detail_label = f"Loading {alias}" + (f" + {os.path.basename(full_mmproj)}" if full_mmproj else "")
+    with _load_lock:
+        _load_state.update({
+            "active": True,
+            "state": "running",
+            "model_name": alias,
+            "current": 5,
+            "total": 100,
+            "detail": detail_label,
+            "message": "Starting llama-server…",
+            "started_at": time.time(),
+        })
+
     try:
         proc = subprocess.Popen(
             cmd,
@@ -1754,6 +1843,10 @@ def api_server_load():
             env=env,
         )
     except OSError as exc:
+        with _load_lock:
+            _load_state["active"] = False
+            _load_state["state"] = "error"
+            _load_state["message"] = f"Failed to launch llama-server: {exc}"
         return jsonify({"ok": False, "error": f"Failed to launch llama-server: {exc}"}), 500
 
     threading.Thread(target=_stream_process_logs, args=(proc,), daemon=True).start()
@@ -1778,6 +1871,10 @@ def api_server_load():
         if proc.poll() is not None:
             tail = "\n".join(list(_server_logs)[-12:])
             _stop_server_process()
+            with _load_lock:
+                _load_state["active"] = False
+                _load_state["state"] = "error"
+                _load_state["message"] = f"llama-server exited with code {proc.returncode}"
             hint = ""
             if "libgomp.so.1" in tail:
                 hint = "\n\nHint: libgomp1 is missing from the system/container. Update/rebuild the SDCodex Docker image or run `apt-get install -y libgomp1`."
@@ -1793,6 +1890,12 @@ def api_server_load():
         except Exception:
             pass
         time.sleep(0.4)
+
+    with _load_lock:
+        _load_state["active"] = False
+        _load_state["state"] = "completed"
+        _load_state["current"] = 100
+        _load_state["message"] = f"Loaded {alias}" if ready else f"Started {alias} (still warming up)"
 
     return jsonify({
         "ok": True,
