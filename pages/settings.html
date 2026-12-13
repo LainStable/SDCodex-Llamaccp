@@ -112,7 +112,7 @@ tailwind.config = {
       <input id="cfg-bin" type="text" placeholder="Auto-detected / managed binary" class="rounded-[3px] border border-outline-variant/40 bg-surface-container-lowest px-3 py-1.5 text-white placeholder:text-outline focus:border-badge-checkpoint focus:outline-none"/>
       <span id="cfg-resolved-bin" class="text-[10px] text-outline">Resolved: —</span>
     </label>
-    <div class="grid grid-cols-1 sm:grid-cols-3 gap-3 font-mono text-[11px]">
+    <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 font-mono text-[11px]">
       <div class="rounded-[3px] border border-outline-variant/25 bg-surface-container-lowest p-2.5">
         <div class="text-[10px] text-outline">Primary Models Directory (LLAMACPP_MODELS · downloads target)</div>
         <div id="cfg-models-dir" class="mt-0.5 text-white break-all">—</div>
@@ -120,6 +120,10 @@ tailwind.config = {
       <div class="rounded-[3px] border border-outline-variant/25 bg-surface-container-lowest p-2.5">
         <div class="text-[10px] text-outline">Secondary Models Directory (LLAMACPP_MODELS_SECONDARY · scan only)</div>
         <div id="cfg-secondary-models-dir" class="mt-0.5 text-white break-all">Not configured</div>
+      </div>
+      <div class="rounded-[3px] border border-outline-variant/25 bg-surface-container-lowest p-2.5">
+        <div class="text-[10px] text-outline">Ollama Models Directory (LLAMACPP_OLLAMA_MODELS · scan only)</div>
+        <div id="cfg-ollama-models-dir" class="mt-0.5 text-white break-all">Not configured</div>
       </div>
       <div class="rounded-[3px] border border-outline-variant/25 bg-surface-container-lowest p-2.5">
         <div class="text-[10px] text-outline">Config Directory (LLAMACPP_CONFIG)</div>
@@ -253,6 +257,7 @@ tailwind.config = {
     if (d.models_dir) $('cfg-models-dir').textContent = d.models_dir;
     if (d.config_dir) $('cfg-config-dir').textContent = d.config_dir;
     $('cfg-secondary-models-dir').textContent = d.secondary_models_dir || 'Not configured (set in Plugin Volumes)';
+    $('cfg-ollama-models-dir').textContent = d.ollama_models_dir || 'Not configured (set in Plugin Volumes)';
     if (d.openai_endpoints) {
       $('ep-external').textContent = d.openai_endpoints.external;
       $('ep-internal').textContent = d.openai_endpoints.internal;

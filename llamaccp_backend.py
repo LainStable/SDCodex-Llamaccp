@@ -193,6 +193,62 @@ def get_secondary_models_dir() -> str:
     return resolved
 
 
+def get_ollama_models_dir() -> str:
+    """Resolve optional Ollama models directory from LLAMACPP_OLLAMA_MODELS."""
+    raw = (os.environ.get("LLAMACPP_OLLAMA_MODELS") or "").strip()
+    if not raw:
+        return ""
+    resolved = os.path.abspath(raw)
+    if os.path.isdir(os.path.join(resolved, "models", "manifests")) and not os.path.isdir(
+        os.path.join(resolved, "manifests")
+    ):
+        resolved = os.path.join(resolved, "models")
+    if not os.path.isdir(os.path.join(resolved, "manifests")):
+        return ""
+    return resolved
+
+
+def _ollama_display_info(rel_manifest: str) -> tuple[str, str, str]:
+    """Return (display_name, tag, hf_repo_id) for an Ollama manifest rel_path."""
+    parts = [p for p in rel_manifest.replace("\\", "/").split("/") if p]
+    if len(parts) >= 4:
+        registry, namespace, model, tag = parts[0], parts[1], parts[2], "/".join(parts[3:])
+        hf_repo = f"{namespace}/{model}" if registry in ("hf.co", "huggingface.co") else ""
+        disp = f"{model}:{tag}" if namespace == "library" else f"{namespace}/{model}:{tag}"
+        return disp, tag, hf_repo
+    if len(parts) >= 2:
+        return f"{parts[-2]}:{parts[-1]}", parts[-1], ""
+    return rel_manifest, "", ""
+
+
+def _ollama_manifest_blob(ollama_root: str, manifest_path: str) -> tuple[str | None, int]:
+    """Parse an Ollama manifest JSON and return (blob_abs_path, size_bytes)."""
+    try:
+        with open(manifest_path, encoding="utf-8") as f:
+            data = json.load(f)
+    except Exception:
+        return None, 0
+    layers = data.get("layers") if isinstance(data, dict) else None
+    if not isinstance(layers, list):
+        return None, 0
+    for layer in layers:
+        if not isinstance(layer, dict):
+            continue
+        if layer.get("mediaType") == "application/vnd.ollama.image.model":
+            digest = str(layer.get("digest") or "").strip()
+            if not digest:
+                continue
+            blob_name = digest.replace(":", "-", 1)
+            blob_path = os.path.join(ollama_root, "blobs", blob_name)
+            if os.path.isfile(blob_path):
+                try:
+                    size = int(layer.get("size") or os.path.getsize(blob_path))
+                except OSError:
+                    size = 0
+                return blob_path, size
+    return None, 0
+
+
 def _model_roots() -> list[tuple[str, str]]:
     """Return [(rel_prefix, abs_dir), ...] for primary and optional secondary roots."""
     roots: list[tuple[str, str]] = [("", get_models_dir())]
@@ -215,10 +271,23 @@ def _hf_cache_repo_from_path(rel_path: str) -> str:
 
 
 def _resolve_model_path(rel_path: str) -> tuple[str | None, str | None]:
-    """Resolve a model rel_path across primary and secondary model directories."""
+    """Resolve a model rel_path across primary, secondary, and Ollama directories."""
     rel = (rel_path or "").strip().replace("\\", "/")
     if not rel:
         return None, None
+    if rel.startswith("@ollama/"):
+        ollama_root = get_ollama_models_dir()
+        if not ollama_root:
+            return None, None
+        manifests_root = os.path.abspath(os.path.join(ollama_root, "manifests"))
+        sub = rel[len("@ollama/"):]
+        manifest_path = os.path.abspath(os.path.join(manifests_root, sub))
+        if os.path.commonpath((manifests_root, manifest_path)) != manifests_root or not os.path.isfile(manifest_path):
+            return None, None
+        blob_path, _ = _ollama_manifest_blob(ollama_root, manifest_path)
+        if not blob_path:
+            return None, None
+        return os.path.abspath(ollama_root), os.path.realpath(blob_path)
     if rel.startswith("@secondary/"):
         sec = get_secondary_models_dir()
         if not sec or not os.path.isdir(sec):
@@ -702,6 +771,37 @@ def _list_local_models() -> list[dict]:
                 "has_card": bool(card.get("readme") or repo_id or has_local_readme),
                 "sharded": bool(m),
             })
+
+    ollama_root = get_ollama_models_dir()
+    if ollama_root:
+        manifests_root = os.path.join(ollama_root, "manifests")
+        for dirpath, _, filenames in os.walk(manifests_root, followlinks=True):
+            for fname in sorted(filenames):
+                if fname.startswith("."):
+                    continue
+                manifest_path = os.path.join(dirpath, fname)
+                blob_path, layer_size = _ollama_manifest_blob(ollama_root, manifest_path)
+                if not blob_path:
+                    continue
+                try:
+                    st = os.stat(blob_path)
+                except OSError:
+                    continue
+                rel_manifest = os.path.relpath(manifest_path, manifests_root).replace("\\", "/")
+                disp_name, tag, hf_repo = _ollama_display_info(rel_manifest)
+                card = _read_sidecar_card(blob_path) or {}
+                repo_id = card.get("repo_id") or hf_repo or f"ollama/{disp_name}"
+                items.append({
+                    "name": disp_name,
+                    "rel_path": f"@ollama/{rel_manifest}",
+                    "source": "ollama",
+                    "size": layer_size or st.st_size,
+                    "mtime": st.st_mtime,
+                    "quant": _extract_quant(tag) if _extract_quant(tag) != "GGUF" else (tag.upper() if tag else "OLLAMA"),
+                    "repo_id": repo_id,
+                    "has_card": bool(card.get("readme") or hf_repo),
+                    "sharded": False,
+                })
     return items
 
 
@@ -820,6 +920,7 @@ def api_status():
         "ok": True,
         "models_dir": get_models_dir(),
         "secondary_models_dir": get_secondary_models_dir(),
+        "ollama_models_dir": get_ollama_models_dir(),
         "config_dir": get_config_dir(),
         "llama_server_bin": bin_path,
         "llama_server_available": bool(bin_path),
@@ -921,6 +1022,7 @@ def api_get_settings():
         "ok": True,
         "models_dir": get_models_dir(),
         "secondary_models_dir": get_secondary_models_dir(),
+        "ollama_models_dir": get_ollama_models_dir(),
         "config_dir": get_config_dir(),
         "llama_server_bin": cfg.get("llama_server_bin", ""),
         "resolved_llama_server_bin": resolve_llama_server_bin(cfg),
@@ -965,6 +1067,7 @@ def api_put_settings():
         "ok": True,
         "models_dir": get_models_dir(),
         "secondary_models_dir": get_secondary_models_dir(),
+        "ollama_models_dir": get_ollama_models_dir(),
         "config_dir": get_config_dir(),
         "llama_server_bin": cfg.get("llama_server_bin", ""),
         "resolved_llama_server_bin": resolve_llama_server_bin(cfg),
@@ -1009,6 +1112,7 @@ def api_local_models():
         "ok": True,
         "models_dir": get_models_dir(),
         "secondary_models_dir": get_secondary_models_dir(),
+        "ollama_models_dir": get_ollama_models_dir(),
         "models": _list_local_models(),
     })
 
@@ -1022,7 +1126,11 @@ def api_local_model_card():
     if not full or not root:
         return jsonify({"ok": False, "error": "Model file not found"}), 404
     card = _read_sidecar_card(full) or {}
-    repo_id = card.get("repo_id") or _hf_cache_repo_from_path(rel)
+    ollama_disp = ""
+    ollama_hf_repo = ""
+    if rel.startswith("@ollama/"):
+        ollama_disp, _, ollama_hf_repo = _ollama_display_info(rel[len("@ollama/"):])
+    repo_id = card.get("repo_id") or ollama_hf_repo or _hf_cache_repo_from_path(rel)
     readme = card.get("readme", "")
     if not readme:
         sub_dir = os.path.dirname(rel[len("@secondary/"):] if rel.startswith("@secondary/") else rel)
@@ -1042,11 +1150,13 @@ def api_local_model_card():
                 readme = r.text
         except Exception:
             pass
+    if not readme and ollama_disp:
+        readme = f"# {ollama_disp}\n\n- **Source**: Ollama local store (`{rel}`)\n- **Blob**: `{os.path.basename(full)}`\n"
     return jsonify({
         "ok": True,
-        "name": os.path.basename(full),
+        "name": ollama_disp or os.path.basename(full),
         "rel_path": rel.replace("\\", "/"),
-        "repo_id": repo_id,
+        "repo_id": repo_id or (f"ollama/{ollama_disp}" if ollama_disp else ""),
         "readme": readme,
         "meta": {k: v for k, v in card.items() if k != "readme"},
     })
@@ -1066,6 +1176,13 @@ def api_delete_local_model():
     if srv["running"] and srv["model"] and srv["model"].get("rel_path") == rel.replace("\\", "/"):
         _stop_server_process()
 
+    if rel.startswith("@ollama/"):
+        ollama_root = get_ollama_models_dir()
+        manifests_root = os.path.abspath(os.path.join(ollama_root, "manifests"))
+        manifest_path = os.path.abspath(os.path.join(manifests_root, rel[len("@ollama/"):]))
+        if os.path.commonpath((manifests_root, manifest_path)) == manifests_root and os.path.isfile(manifest_path):
+            os.remove(manifest_path)
+            return jsonify({"ok": True})
     os.remove(full)
     return jsonify({"ok": True})
 
@@ -1125,8 +1242,14 @@ def _match_hf_repo_for_local(rel_path: str, headers: dict[str, str], explicit_re
             payload.pop("siblings", None)
         return payload
 
-    # 0. If inside a HuggingFace hub cache (models--owner--repo), try that repo directly.
-    cache_repo = _hf_cache_repo_from_path(rel_path)
+    # 0. If inside a HuggingFace hub cache (models--owner--repo) or Ollama hf.co manifest, try that repo directly.
+    if rel_path.startswith("@ollama/"):
+        disp_name, _, ollama_hf = _ollama_display_info(rel_path[len("@ollama/"):])
+        cache_repo = ollama_hf
+        if not cache_repo:
+            rel_path = disp_name.split(":", 1)[0]
+    else:
+        cache_repo = _hf_cache_repo_from_path(rel_path)
     if cache_repo:
         payload = _fetch_hf_card_payload(cache_repo, headers)
         if payload:
@@ -1550,7 +1673,10 @@ def api_server_load():
 
     _stop_server_process()
     port = _pick_free_port()
-    alias = os.path.splitext(os.path.basename(full_model))[0]
+    if rel_path.startswith("@ollama/"):
+        alias = _ollama_display_info(rel_path[len("@ollama/"):])[0]
+    else:
+        alias = os.path.splitext(os.path.basename(full_model))[0]
 
     cmd = [
         bin_path,
