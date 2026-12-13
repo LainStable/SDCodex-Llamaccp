@@ -182,6 +182,49 @@ def get_models_dir() -> str:
     return _resolve_storage_dir("LLAMACPP_MODELS", "llamaccp_models")
 
 
+def get_secondary_models_dir(cfg: dict | None = None) -> str:
+    """Resolve optional secondary GGUF scan directory (settings override -> env var)."""
+    settings = cfg if cfg is not None else load_settings()
+    raw = str(settings.get("secondary_models_dir") or "").strip()
+    if not raw:
+        raw = (os.environ.get("LLAMACPP_MODELS_SECONDARY") or "").strip()
+    if not raw:
+        return ""
+    resolved = os.path.abspath(raw)
+    if os.path.realpath(resolved) == os.path.realpath(get_models_dir()):
+        return ""
+    return resolved
+
+
+def _model_roots(cfg: dict | None = None) -> list[tuple[str, str]]:
+    """Return [(rel_prefix, abs_dir), ...] for primary and optional secondary roots."""
+    roots: list[tuple[str, str]] = [("", get_models_dir())]
+    sec = get_secondary_models_dir(cfg)
+    if sec and os.path.isdir(sec):
+        roots.append(("@secondary/", sec))
+    return roots
+
+
+def _resolve_model_path(rel_path: str) -> tuple[str | None, str | None]:
+    """Resolve a model rel_path across primary and secondary model directories."""
+    rel = (rel_path or "").strip().replace("\\", "/")
+    if not rel:
+        return None, None
+    if rel.startswith("@secondary/"):
+        sec = get_secondary_models_dir()
+        if not sec or not os.path.isdir(sec):
+            return None, None
+        root = os.path.realpath(sec)
+        sub = rel[len("@secondary/"):]
+    else:
+        root = os.path.realpath(get_models_dir())
+        sub = rel
+    full = os.path.realpath(os.path.join(root, sub))
+    if os.path.commonpath((root, full)) != root or not os.path.isfile(full):
+        return None, None
+    return root, full
+
+
 def get_config_dir() -> str:
     return _resolve_storage_dir("LLAMACPP_CONFIG", "llamaccp_config")
 
@@ -193,6 +236,7 @@ def _settings_file() -> str:
 def load_settings() -> dict:
     cfg = {
         "llama_server_bin": "",
+        "secondary_models_dir": "",
         "api_key": "",
         "hf_token": "",
         "default_options": dict(DEFAULT_OPTIONS),
@@ -213,7 +257,7 @@ def load_settings() -> dict:
 
 def save_settings(updates: dict) -> dict:
     cfg = load_settings()
-    for key in ("llama_server_bin", "api_key", "hf_token"):
+    for key in ("llama_server_bin", "secondary_models_dir", "api_key", "hf_token"):
         if key in updates:
             cfg[key] = str(updates.get(key) or "").strip()
     if isinstance(updates.get("default_options"), dict):
@@ -591,50 +635,51 @@ def _read_sidecar_card(model_abs_path: str) -> dict | None:
 
 
 def _list_local_models() -> list[dict]:
-    root = get_models_dir()
     items = []
-    shard_sizes: dict[tuple[str, str], int] = {}
-    all_gguf: list[str] = []
+    for prefix, root in _model_roots():
+        shard_sizes: dict[tuple[str, str], int] = {}
+        all_gguf: list[str] = []
 
-    for dirpath, _, filenames in os.walk(root):
-        for fname in sorted(filenames):
-            if fname.lower().endswith(".gguf"):
-                full = os.path.join(dirpath, fname)
-                all_gguf.append(full)
-                m = _SPLIT_SHARD_RE.match(fname)
-                if m:
-                    key = (dirpath, m.group("stem").lower())
-                    try:
-                        shard_sizes[key] = shard_sizes.get(key, 0) + os.path.getsize(full)
-                    except OSError:
-                        pass
+        for dirpath, _, filenames in os.walk(root):
+            for fname in sorted(filenames):
+                if fname.lower().endswith(".gguf"):
+                    full = os.path.join(dirpath, fname)
+                    all_gguf.append(full)
+                    m = _SPLIT_SHARD_RE.match(fname)
+                    if m:
+                        key = (dirpath, m.group("stem").lower())
+                        try:
+                            shard_sizes[key] = shard_sizes.get(key, 0) + os.path.getsize(full)
+                        except OSError:
+                            pass
 
-    for full in sorted(all_gguf):
-        fname = os.path.basename(full)
-        dirpath = os.path.dirname(full)
-        m = _SPLIT_SHARD_RE.match(fname)
-        total_size = None
-        if m:
-            if int(m.group("part")) != 1:
+        for full in sorted(all_gguf):
+            fname = os.path.basename(full)
+            dirpath = os.path.dirname(full)
+            m = _SPLIT_SHARD_RE.match(fname)
+            total_size = None
+            if m:
+                if int(m.group("part")) != 1:
+                    continue
+                total_size = shard_sizes.get((dirpath, m.group("stem").lower()))
+
+            try:
+                st = os.stat(full)
+            except OSError:
                 continue
-            total_size = shard_sizes.get((dirpath, m.group("stem").lower()))
-
-        try:
-            st = os.stat(full)
-        except OSError:
-            continue
-        rel = os.path.relpath(full, root).replace("\\", "/")
-        card = _read_sidecar_card(full) or {}
-        items.append({
-            "name": fname,
-            "rel_path": rel,
-            "size": total_size if total_size is not None else st.st_size,
-            "mtime": st.st_mtime,
-            "quant": _extract_quant(fname),
-            "repo_id": card.get("repo_id", ""),
-            "has_card": bool(card.get("readme") or card.get("repo_id")),
-            "sharded": bool(m),
-        })
+            rel = prefix + os.path.relpath(full, root).replace("\\", "/")
+            card = _read_sidecar_card(full) or {}
+            items.append({
+                "name": fname,
+                "rel_path": rel,
+                "source": "secondary" if prefix else "primary",
+                "size": total_size if total_size is not None else st.st_size,
+                "mtime": st.st_mtime,
+                "quant": _extract_quant(fname),
+                "repo_id": card.get("repo_id", ""),
+                "has_card": bool(card.get("readme") or card.get("repo_id")),
+                "sharded": bool(m),
+            })
     return items
 
 
@@ -752,6 +797,7 @@ def api_status():
     return jsonify({
         "ok": True,
         "models_dir": get_models_dir(),
+        "secondary_models_dir": get_secondary_models_dir(cfg),
         "config_dir": get_config_dir(),
         "llama_server_bin": bin_path,
         "llama_server_available": bool(bin_path),
@@ -852,6 +898,9 @@ def api_get_settings():
     return jsonify({
         "ok": True,
         "models_dir": get_models_dir(),
+        "secondary_models_dir": cfg.get("secondary_models_dir", ""),
+        "resolved_secondary_models_dir": get_secondary_models_dir(cfg),
+        "env_secondary_models_dir": (os.environ.get("LLAMACPP_MODELS_SECONDARY") or "").strip(),
         "config_dir": get_config_dir(),
         "llama_server_bin": cfg.get("llama_server_bin", ""),
         "resolved_llama_server_bin": resolve_llama_server_bin(cfg),
@@ -881,6 +930,8 @@ def api_put_settings():
     updates = {}
     if "llama_server_bin" in data:
         updates["llama_server_bin"] = data["llama_server_bin"]
+    if "secondary_models_dir" in data:
+        updates["secondary_models_dir"] = data["secondary_models_dir"]
     if data.get("clear_api_key"):
         updates["api_key"] = ""
     elif "api_key" in data and str(data["api_key"]).strip():
@@ -894,11 +945,17 @@ def api_put_settings():
     cfg = save_settings(updates)
     return jsonify({
         "ok": True,
+        "models_dir": get_models_dir(),
+        "secondary_models_dir": cfg.get("secondary_models_dir", ""),
+        "resolved_secondary_models_dir": get_secondary_models_dir(cfg),
+        "env_secondary_models_dir": (os.environ.get("LLAMACPP_MODELS_SECONDARY") or "").strip(),
+        "config_dir": get_config_dir(),
         "llama_server_bin": cfg.get("llama_server_bin", ""),
         "resolved_llama_server_bin": resolve_llama_server_bin(cfg),
         "api_key_set": bool(cfg.get("api_key")),
         "hf_token_set": bool(cfg.get("hf_token")),
         "default_options": cfg.get("default_options", DEFAULT_OPTIONS),
+        "openai_endpoints": _openai_base_urls(),
     })
 
 
@@ -935,6 +992,7 @@ def api_local_models():
     return jsonify({
         "ok": True,
         "models_dir": get_models_dir(),
+        "secondary_models_dir": get_secondary_models_dir(),
         "models": _list_local_models(),
     })
 
@@ -944,9 +1002,8 @@ def api_local_model_card():
     rel = (request.args.get("path") or "").strip()
     if not rel:
         return jsonify({"ok": False, "error": "path is required"}), 400
-    root = os.path.realpath(get_models_dir())
-    full = os.path.realpath(os.path.join(root, rel))
-    if os.path.commonpath((root, full)) != root or not os.path.isfile(full):
+    _, full = _resolve_model_path(rel)
+    if not full:
         return jsonify({"ok": False, "error": "Model file not found"}), 404
     card = _read_sidecar_card(full) or {}
     repo_id = card.get("repo_id", "")
@@ -961,7 +1018,7 @@ def api_local_model_card():
     return jsonify({
         "ok": True,
         "name": os.path.basename(full),
-        "rel_path": os.path.relpath(full, root).replace("\\", "/"),
+        "rel_path": rel.replace("\\", "/"),
         "repo_id": repo_id,
         "readme": readme,
         "meta": {k: v for k, v in card.items() if k != "readme"},
@@ -974,13 +1031,12 @@ def api_delete_local_model():
     rel = (data.get("path") or request.args.get("path") or "").strip()
     if not rel:
         return jsonify({"ok": False, "error": "path is required"}), 400
-    root = os.path.realpath(get_models_dir())
-    full = os.path.realpath(os.path.join(root, rel))
-    if os.path.commonpath((root, full)) != root or not os.path.isfile(full):
+    _, full = _resolve_model_path(rel)
+    if not full:
         return jsonify({"ok": False, "error": "Model file not found"}), 404
 
     srv = _server_health_snapshot()
-    if srv["running"] and srv["model"] and srv["model"].get("rel_path") == os.path.relpath(full, root).replace("\\", "/"):
+    if srv["running"] and srv["model"] and srv["model"].get("rel_path") == rel.replace("\\", "/"):
         _stop_server_process()
 
     os.remove(full)
@@ -1109,7 +1165,6 @@ def _write_sidecar_card(model_abs_path: str, payload: dict) -> str:
 def api_scan_local_models():
     data = request.get_json(silent=True) or {}
     force = bool(data.get("force", False))
-    root = os.path.realpath(get_models_dir())
     headers = _hf_headers()
     models = _list_local_models()
 
@@ -1118,14 +1173,15 @@ def api_scan_local_models():
     unmatched = 0
     for item in models:
         rel = item["rel_path"]
-        full = os.path.realpath(os.path.join(root, rel))
-        if os.path.commonpath((root, full)) != root or not os.path.isfile(full):
+        _, full = _resolve_model_path(rel)
+        if not full:
             continue
         existing = _read_sidecar_card(full) or {}
         if not force and existing.get("repo_id") and existing.get("readme"):
             skipped += 1
             continue
-        payload = _match_hf_repo_for_local(rel, headers)
+        lookup_rel = rel[len("@secondary/"):] if rel.startswith("@secondary/") else rel
+        payload = _match_hf_repo_for_local(lookup_rel, headers)
         if payload:
             _write_sidecar_card(full, payload)
             matched += 1
@@ -1149,9 +1205,8 @@ def api_match_local_model():
     explicit_repo = (data.get("repo_id") or "").strip()
     if not rel:
         return jsonify({"ok": False, "error": "path is required"}), 400
-    root = os.path.realpath(get_models_dir())
-    full = os.path.realpath(os.path.join(root, rel))
-    if os.path.commonpath((root, full)) != root or not os.path.isfile(full):
+    _, full = _resolve_model_path(rel)
+    if not full:
         return jsonify({"ok": False, "error": "Model file not found"}), 404
 
     payload = _match_hf_repo_for_local(rel, _hf_headers(), explicit_repo=explicit_repo)
@@ -1439,9 +1494,8 @@ def api_server_load():
     if not rel_path:
         return jsonify({"ok": False, "error": "model_path is required"}), 400
 
-    root = os.path.realpath(get_models_dir())
-    full_model = os.path.realpath(os.path.join(root, rel_path))
-    if os.path.commonpath((root, full_model)) != root or not os.path.isfile(full_model):
+    _, full_model = _resolve_model_path(rel_path)
+    if not full_model:
         return jsonify({"ok": False, "error": "Selected model file does not exist"}), 404
 
     cfg = load_settings()
@@ -1516,7 +1570,7 @@ def api_server_load():
         _server_model = {
             "name": alias,
             "filename": os.path.basename(full_model),
-            "rel_path": os.path.relpath(full_model, root).replace("\\", "/"),
+            "rel_path": rel_path.replace("\\", "/"),
         }
         _server_options = opts
         _server_started_at = time.time()

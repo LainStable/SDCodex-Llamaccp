@@ -1,7 +1,7 @@
 {
   "id": "llamaccp",
   "name": "llamaccp",
-  "version": "1.2.2",
+  "version": "1.2.3",
   "description": "Index, browse, and download HuggingFace GGUF models with model cards, run llama.cpp (llama-server) with configurable options, chat in a themed llama.cpp UI, and expose an internal/external OpenAI-compatible API.",
   "author": "LainStable",
   "repository": "https://github.com/LainStable/SDCodex-Llamaccp",
@@ -30,7 +30,13 @@
       "env_var": "LLAMACPP_MODELS",
       "host_path": "./llamaccp_models",
       "container_path": "/data/llamaccp_models",
-      "description": "Directory where GGUF models and HuggingFace model card sidecars are stored"
+      "description": "Primary directory where downloaded GGUF models and HuggingFace model card sidecars are stored"
+    },
+    {
+      "env_var": "LLAMACPP_MODELS_SECONDARY",
+      "host_path": "./llamaccp_models_secondary",
+      "container_path": "/data/llamaccp_models_secondary",
+      "description": "Optional secondary directory scanned for local GGUF models (downloads always go to the primary directory)"
     },
     {
       "env_var": "LLAMACPP_CONFIG",
