@@ -88,12 +88,6 @@ tailwind.config = {
 
     <div class="flex items-center gap-1.5">
       <span id="gen-stats" class="hidden font-mono text-[10px] text-secondary px-2 py-1 rounded-[3px] bg-surface-container-lowest border border-outline-variant/30"></span>
-      <button id="btn-new-chat" type="button" class="sd-btn">
-        <span class="material-symbols-outlined text-[15px]">add</span>New Chat
-      </button>
-      <button id="btn-export-chat" type="button" class="sd-btn" title="Export conversation JSON">
-        <span class="material-symbols-outlined text-[15px]">download</span>
-      </button>
     </div>
   </header>
 
@@ -103,6 +97,7 @@ tailwind.config = {
     <!-- Left Sidebar: Conversations -->
     <aside id="pane-history" class="w-64 shrink-0 border-r border-outline-variant/30 bg-surface-container-lowest/60 flex flex-col">
       <div class="p-3 flex flex-col gap-1 border-b border-outline-variant/20">
+        <button id="btn-new-chat" type="button" class="rounded px-2 py-2 text-left text-sm hover:bg-surface-container-high">＋　New chat</button>
         <a href="/api/plugins/llamaccp/page/models" class="rounded px-2 py-2 text-sm hover:bg-surface-container-high">⌕　Models</a>
         <a href="/api/plugins/llamaccp/page/skills" class="rounded px-2 py-2 text-sm hover:bg-surface-container-high">⚒　MCP Servers &amp; Skills</a>
         <button id="btn-open-settings" type="button" class="rounded px-2 py-2 text-left text-sm hover:bg-surface-container-high">⚙　Settings</button>
@@ -554,6 +549,9 @@ tailwind.config = {
         <button type="button" class="del-conv opacity-0 group-hover:opacity-100 text-outline hover:text-status-alert px-1" data-del="${esc(c.id)}" title="Delete">
           <span class="material-symbols-outlined text-[14px]">close</span>
         </button>
+        <button type="button" class="download-conv opacity-0 group-hover:opacity-100 text-outline hover:text-secondary px-1" data-download="${esc(c.id)}" title="Download chat JSON">
+          <span class="material-symbols-outlined text-[14px]">download</span>
+        </button>
       </div>`;
     }).join('');
 
@@ -576,6 +574,18 @@ tailwind.config = {
         saveConversations();
         renderConvList();
         renderMessages();
+      };
+    });
+    el.querySelectorAll('.download-conv').forEach((btn) => {
+      btn.onclick = (e) => {
+        e.stopPropagation();
+        const conv = conversations.find((item) => item.id === btn.dataset.download);
+        if (!conv) return;
+        const blob = new Blob([JSON.stringify(conv, null, 2)], { type: 'application/json' });
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(blob);
+        a.download = `${(conv.title || 'llamaccp-chat').replace(/[^a-z0-9_-]+/gi, '_')}.json`;
+        a.click(); URL.revokeObjectURL(a.href);
       };
     });
   }
@@ -960,15 +970,6 @@ tailwind.config = {
     if (!(await confirmModal('Clear all conversations?', 'Delete all saved chat history in this browser?'))) return;
     conversations = [];
     createConversation(true);
-  };
-  $('btn-export-chat').onclick = () => {
-    const conv = currentConv();
-    const blob = new Blob([JSON.stringify(conv, null, 2)], { type: 'application/json' });
-    const a = document.createElement('a');
-    a.href = URL.createObjectURL(blob);
-    a.download = `${(conv.title || 'llamaccp-chat').replace(/[^a-z0-9_-]+/gi, '_')}.json`;
-    a.click();
-    URL.revokeObjectURL(a.href);
   };
   $('btn-toggle-history').onclick = () => {
     const hidden = $('pane-history').classList.toggle('hidden');
