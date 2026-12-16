@@ -94,14 +94,6 @@ tailwind.config = {
       <button id="btn-export-chat" type="button" class="sd-btn" title="Export conversation JSON">
         <span class="material-symbols-outlined text-[15px]">download</span>
       </button>
-      <button id="btn-toggle-params" type="button" class="sd-btn" title="Toggle generation parameters" aria-pressed="true">
-        <span class="material-symbols-outlined text-[15px]">tune</span>Params
-      </button>
-      <a href="/api/plugins/llamaccp/page/models" class="sd-btn sd-btn-primary">
-        <span class="material-symbols-outlined text-[15px]">deployed_code</span>Models
-      </a>
-      <a href="/api/plugins/llamaccp/page/skills" class="sd-btn">Skills &amp; MCP</a>
-      <a href="/api/plugins/llamaccp/page/skills" class="sd-btn">Skills &amp; MCP</a>
     </div>
   </header>
 
@@ -110,6 +102,11 @@ tailwind.config = {
 
     <!-- Left Sidebar: Conversations -->
     <aside id="pane-history" class="w-64 shrink-0 border-r border-outline-variant/30 bg-surface-container-lowest/60 flex flex-col">
+      <div class="p-3 flex flex-col gap-1 border-b border-outline-variant/20">
+        <a href="/api/plugins/llamaccp/page/models" class="rounded px-2 py-2 text-sm hover:bg-surface-container-high">⌕　Models</a>
+        <a href="/api/plugins/llamaccp/page/skills" class="rounded px-2 py-2 text-sm hover:bg-surface-container-high">⚒　MCP Servers &amp; Skills</a>
+        <button id="btn-open-settings" type="button" class="rounded px-2 py-2 text-left text-sm hover:bg-surface-container-high">⚙　Settings</button>
+      </div>
       <div class="p-2.5 border-b border-outline-variant/20 flex items-center justify-between">
         <span class="font-mono text-[10px] uppercase tracking-wider text-outline font-semibold">Conversations</span>
         <button id="btn-clear-all" type="button" class="font-mono text-[10px] text-outline hover:text-status-alert">Clear all</button>
@@ -190,6 +187,9 @@ tailwind.config = {
                     <span class="material-symbols-outlined text-[15px] text-primary">chat_bubble_outline</span>
                     <span>System Message</span>
                   </button>
+                  <div class="my-1 border-t border-outline-variant/20"></div>
+                  <div class="px-2.5 py-1.5 text-[10px] uppercase tracking-wider text-outline">Tools &amp; MCP Servers</div>
+                  <div id="chat-extensions" class="max-h-48 overflow-y-auto space-y-1 px-2.5 text-xs">Loading…</div>
                   <button id="menu-clear-files" type="button" class="hidden w-full flex items-center gap-2 rounded-[3px] px-2.5 py-1.5 text-left text-status-alert hover:bg-surface-container-high">
                     <span class="material-symbols-outlined text-[15px]">delete_sweep</span>
                     <span>Clear attached files</span>
@@ -221,7 +221,7 @@ tailwind.config = {
     </main>
 
     <!-- Right Sidebar: llama.cpp Sampling Parameters -->
-    <aside id="pane-params" class="w-72 shrink-0 border-l border-outline-variant/30 bg-surface-container-low/70 flex flex-col overflow-y-auto">
+    <aside id="pane-params" class="hidden w-72 shrink-0 border-l border-outline-variant/30 bg-surface-container-low/70 flex flex-col overflow-y-auto">
       <div class="p-3 border-b border-outline-variant/20 flex items-center justify-between">
         <span class="font-mono text-[10px] uppercase tracking-wider text-white font-semibold">Generation Parameters</span>
         <button id="btn-reset-params" type="button" class="font-mono text-[10px] text-secondary hover:underline">Reset</button>
@@ -231,8 +231,6 @@ tailwind.config = {
           <span class="text-outline text-[10px] uppercase">System Prompt</span>
           <textarea id="param-system" rows="4" placeholder="You are a helpful assistant." class="rounded-[3px] border border-outline-variant/40 bg-surface-container-lowest p-2 text-xs text-white placeholder:text-outline focus:border-badge-checkpoint focus:outline-none"></textarea>
         </label>
-        <div class="rounded-[3px] border border-outline-variant/30 p-2"><div class="mb-1 text-outline text-[10px] uppercase">Extensions for this chat</div><div id="chat-extensions" class="space-y-1 text-xs">Loading…</div></div>
-        <div class="rounded-[3px] border border-outline-variant/30 p-2"><div class="mb-1 text-outline text-[10px] uppercase">Extensions for this chat</div><div id="chat-extensions" class="space-y-1 text-xs">Loading…</div></div>
 
         <div class="grid grid-cols-2 gap-2.5">
           <label class="flex flex-col gap-1">
@@ -976,10 +974,7 @@ tailwind.config = {
     const hidden = $('pane-history').classList.toggle('hidden');
     $('btn-toggle-history').setAttribute('aria-pressed', String(!hidden));
   };
-  $('btn-toggle-params').onclick = () => {
-    const hidden = $('pane-params').classList.toggle('hidden');
-    $('btn-toggle-params').setAttribute('aria-pressed', String(!hidden));
-  };
+  $('btn-open-settings').onclick = () => { $('pane-params').classList.toggle('hidden'); };
   $('btn-reset-params').onclick = () => {
     params = { ...DEFAULT_PARAMS };
     syncParamsToUi();
