@@ -17,8 +17,10 @@ import shutil
 import socket
 import subprocess
 import tarfile
+import tempfile
 import threading
 import time
+import uuid
 from urllib.parse import quote
 
 import requests
@@ -27,6 +29,9 @@ from flask import Blueprint, Response, jsonify, request, stream_with_context
 llamaccp_api = Blueprint("llamaccp_api", __name__, url_prefix="/llamaccp/api")
 llamaccp_openai = Blueprint("llamaccp_openai", __name__, url_prefix="/llamaccp/v1")
 logger = logging.getLogger(__name__)
+
+_pending_skill_installs: dict[str, dict] = {}
+_pending_skill_installs_lock = threading.Lock()
 
 HF_ENDPOINT = os.environ.get("HF_ENDPOINT", "https://huggingface.co").rstrip("/")
 _SPLIT_SHARD_RE = re.compile(r"^(?P<stem>.+)-(?P<part>\d{5})-of-(?P<total>\d{5})\.gguf$", re.IGNORECASE)
@@ -1320,6 +1325,134 @@ def api_mcp_directory():
         return jsonify({"error": f"Official MCP Registry request failed: {exc}"}), 502
 
 
+def _clean_pending_skill_installs() -> None:
+    expired_before = time.time() - 1800
+    with _pending_skill_installs_lock:
+        expired = [key for key, value in _pending_skill_installs.items() if value["created_at"] < expired_before]
+        for key in expired:
+            stage = _pending_skill_installs.pop(key, {}).get("stage")
+            if stage:
+                shutil.rmtree(stage, ignore_errors=True)
+
+
+def _stage_github_skill(repo: str, skill_path: str) -> tuple[str, list[str]]:
+    if not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", repo):
+        raise ValueError("Enter a GitHub owner/repository")
+    if skill_path and (skill_path.startswith("/") or any(part in (".", "..") for part in skill_path.split("/"))):
+        raise ValueError("Skill folder path is invalid")
+    extensions_dir = get_extensions_dir()
+    os.makedirs(extensions_dir, exist_ok=True)
+    stage = tempfile.mkdtemp(prefix=".pending-skill-review-", dir=extensions_dir)
+    files: list[str] = []
+    downloaded_bytes = 0
+    started_at = time.monotonic()
+    queue = [skill_path]
+    try:
+        while queue:
+            if time.monotonic() - started_at > 300:
+                raise ValueError("Skill download exceeded the five-minute staging limit")
+            current = queue.pop(0)
+            endpoint = f"https://api.github.com/repos/{repo}/contents/"
+            if current:
+                endpoint += quote(current, safe="/")
+            response = requests.get(endpoint, timeout=20, headers={"Accept": "application/vnd.github+json"})
+            response.raise_for_status()
+            items = response.json()
+            if isinstance(items, dict):
+                items = [items]
+            for item in items:
+                if time.monotonic() - started_at > 300:
+                    raise ValueError("Skill download exceeded the five-minute staging limit")
+                kind = item.get("type")
+                remote_path = str(item.get("path") or "")
+                if kind == "dir":
+                    queue.append(remote_path)
+                    continue
+                if kind != "file":
+                    continue
+                relative = remote_path[len(skill_path):].lstrip("/") if skill_path else remote_path
+                if not relative or os.path.isabs(relative) or any(part in (".", "..") for part in relative.split("/")):
+                    continue
+                if len(files) >= 500:
+                    raise ValueError("Skill has more than 500 files; refusing to stage it")
+                download_url = str(item.get("download_url") or "")
+                if not download_url.startswith("https://raw.githubusercontent.com/"):
+                    raise ValueError("GitHub returned an unsupported file download URL")
+                content_response = requests.get(download_url, timeout=30, stream=True)
+                content_response.raise_for_status()
+                output = os.path.join(stage, *relative.split("/"))
+                os.makedirs(os.path.dirname(output), exist_ok=True)
+                with open(output, "wb") as handle:
+                    for chunk in content_response.iter_content(1024 * 64):
+                        if not chunk:
+                            continue
+                        downloaded_bytes += len(chunk)
+                        if downloaded_bytes > 50 * 1024 * 1024:
+                            raise ValueError("Skill is larger than 50 MiB; refusing to stage it")
+                        handle.write(chunk)
+                files.append(relative)
+        if not files or not any(os.path.basename(path).lower() == "skill.md" for path in files):
+            raise ValueError("The selected GitHub folder does not contain a SKILL.md")
+        return stage, files
+    except Exception:
+        shutil.rmtree(stage, ignore_errors=True)
+        raise
+
+
+@llamaccp_api.post("/skills/prepare-install")
+def api_prepare_skill_install():
+    data = request.get_json(silent=True) or {}
+    repo = str(data.get("repo") or "").strip().removeprefix("https://github.com/").removesuffix(".git").strip("/")
+    skill_path = str(data.get("path") or "").strip("/")
+    skill_name = re.sub(r"[^a-zA-Z0-9._-]+", "-", str(data.get("name") or repo.split("/")[-1])).strip("-.")
+    if not skill_name:
+        return jsonify({"ok": False, "error": "Enter a skill name"}), 400
+    executable = shutil.which("skillspector")
+    if not executable:
+        return jsonify({"ok": False, "error": "SkillSpector is not installed. Update or install Llamaccp to install its scanner dependency."}), 503
+    stage = None
+    try:
+        _clean_pending_skill_installs()
+        stage, files = _stage_github_skill(repo, skill_path)
+        result = subprocess.run([executable, "scan", stage, "--format", "json", "--no-llm"], capture_output=True, text=True, timeout=240, check=False)
+        try:
+            report = json.loads(result.stdout.strip())
+        except (ValueError, TypeError):
+            report = None
+        if not isinstance(report, dict) or not report.get("execution_successful"):
+            detail = result.stderr.strip() or result.stdout.strip() or "SkillSpector could not complete the scan."
+            return jsonify({"ok": False, "error": detail[:4000], "scan_exit_code": result.returncode}), 422
+        scan_id = uuid.uuid4().hex
+        with _pending_skill_installs_lock:
+            _pending_skill_installs[scan_id] = {
+                "stage": stage,
+                "created_at": time.time(),
+                "repo": repo,
+                "path": skill_path,
+                "name": skill_name,
+                "files": files,
+                "report": report,
+            }
+        stage = None
+        return jsonify({"ok": True, "scan_id": scan_id, "result": report})
+    except Exception as exc:
+        return jsonify({"ok": False, "error": str(exc)}), 502
+    finally:
+        if stage:
+            shutil.rmtree(stage, ignore_errors=True)
+
+
+@llamaccp_api.post("/skills/cancel-install")
+def api_cancel_skill_install():
+    data = request.get_json(silent=True) or {}
+    scan_id = str(data.get("scan_id") or "")
+    with _pending_skill_installs_lock:
+        pending = _pending_skill_installs.pop(scan_id, None)
+    if pending:
+        shutil.rmtree(pending["stage"], ignore_errors=True)
+    return jsonify({"ok": True})
+
+
 @llamaccp_api.post("/skills/scan")
 def api_scan_skill():
     data = request.get_json(silent=True) or {}
@@ -1334,7 +1467,8 @@ def api_scan_skill():
         report = result.stdout.strip() or result.stderr.strip()
         try: report = json.loads(report)
         except (ValueError, TypeError): pass
-        return jsonify({"ok": result.returncode == 0, "result": report}), (200 if result.returncode == 0 else 422)
+        scan_completed = isinstance(report, dict) and bool(report.get("execution_successful"))
+        return jsonify({"ok": scan_completed, "scan_completed": scan_completed, "risk_exit_code": result.returncode, "result": report}), (200 if scan_completed else 422)
     except Exception as exc:
         return jsonify({"ok": False, "error": str(exc)}), 502
 
@@ -1354,34 +1488,37 @@ def api_save_extensions():
 @llamaccp_api.post("/skills/install")
 def api_install_skill():
     data = request.get_json(silent=True) or {}
-    repo = str(data.get("repo") or "").strip().removeprefix("https://github.com/").removesuffix(".git").strip("/")
-    skill = re.sub(r"[^a-zA-Z0-9._-]+", "-", str(data.get("name") or repo.split("/")[-1])).strip("-.")
-    if not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", repo) or not skill:
-        return jsonify({"ok": False, "error": "Enter a GitHub owner/repository and skill name"}), 400
-    api = f"https://api.github.com/repos/{repo}/contents/"
-    skill_path = str(data.get("path") or "").strip("/")
+    scan_id = str(data.get("scan_id") or "")
+    if not scan_id:
+        return jsonify({"ok": False, "error": "Scan this skill and approve its report before installing."}), 400
+    with _pending_skill_installs_lock:
+        pending = _pending_skill_installs.pop(scan_id, None)
+    if not pending or pending["created_at"] < time.time() - 1800:
+        if pending:
+            shutil.rmtree(pending["stage"], ignore_errors=True)
+        return jsonify({"ok": False, "error": "This scan approval expired. Scan the skill again before installing."}), 410
+    skill = pending["name"]
+    repo = pending["repo"]
+    skill_path = pending["path"]
+    target = os.path.join(get_extensions_dir(), "skills", skill)
+    backup = target + ".previous-" + scan_id
     try:
-        response = requests.get(api + quote(skill_path, safe="/"), timeout=20, headers={"Accept": "application/vnd.github+json"})
-        response.raise_for_status()
-        items = response.json()
-        if isinstance(items, dict): items = [items]
-        target = os.path.join(get_extensions_dir(), "skills", skill)
-        os.makedirs(target, exist_ok=True)
-        installed = []
-        for item in items:
-            if item.get("type") != "file" or not item.get("download_url"): continue
-            rel = os.path.relpath(item["path"], skill_path or ".")
-            if rel.startswith("..") or os.path.isabs(rel): continue
-            content = requests.get(item["download_url"], timeout=20); content.raise_for_status()
-            out = os.path.join(target, rel); os.makedirs(os.path.dirname(out), exist_ok=True)
-            with open(out, "wb") as handle: handle.write(content.content)
-            installed.append(rel)
-        if not installed: return jsonify({"ok": False, "error": "No files found at that GitHub path"}), 404
+        os.makedirs(os.path.dirname(target), exist_ok=True)
+        if os.path.exists(target):
+            os.replace(target, backup)
+        os.replace(pending["stage"], target)
         manifest = _extension_manifest(); manifest["skills"] = [x for x in manifest.get("skills", []) if x.get("name") != skill]
-        manifest["skills"].append({"name": skill, "repo": repo, "path": skill_path, "files": installed, "enabled": True})
+        manifest["skills"].append({"name": skill, "repo": repo, "path": skill_path, "files": pending["files"], "enabled": True})
         with open(os.path.join(get_extensions_dir(), "extensions.json"), "w", encoding="utf-8") as handle: json.dump(manifest, handle, indent=2)
+        shutil.rmtree(backup, ignore_errors=True)
         return jsonify({"ok": True, "skill": manifest["skills"][-1]})
     except Exception as exc:
+        if os.path.exists(backup):
+            shutil.rmtree(target, ignore_errors=True)
+            os.replace(backup, target)
+        elif not os.path.exists(pending["stage"]):
+            shutil.rmtree(target, ignore_errors=True)
+        shutil.rmtree(pending["stage"], ignore_errors=True)
         return jsonify({"ok": False, "error": str(exc)}), 400
 
 
