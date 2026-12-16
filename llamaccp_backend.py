@@ -372,7 +372,7 @@ def load_settings() -> dict:
 
 def save_settings(updates: dict) -> dict:
     cfg = load_settings()
-    for key in ("llama_server_bin", "api_key", "hf_token", "extensions_dir", "skills_directory_key"):
+    for key in ("llama_server_bin", "api_key", "hf_token", "extensions_dir"):
         if key in updates:
             cfg[key] = str(updates.get(key) or "").strip()
     if isinstance(updates.get("default_options"), dict):
@@ -1148,7 +1148,6 @@ def api_get_settings():
         "llama_server_bin": cfg.get("llama_server_bin", ""),
         "resolved_llama_server_bin": resolve_llama_server_bin(cfg),
         "api_key_set": bool(cfg.get("api_key")),
-        "skills_directory_key_set": bool(cfg.get("skills_directory_key")),
         "hf_token_set": bool(_resolve_hf_token(cfg)),
         "default_options": cfg.get("default_options", DEFAULT_OPTIONS),
         "openai_endpoints": _openai_base_urls(),
@@ -1176,10 +1175,6 @@ def api_put_settings():
         updates["llama_server_bin"] = data["llama_server_bin"]
     if "extensions_dir" in data:
         updates["extensions_dir"] = data["extensions_dir"]
-    if data.get("clear_skills_directory_key"):
-        updates["skills_directory_key"] = ""
-    elif data.get("skills_directory_key"):
-        updates["skills_directory_key"] = data["skills_directory_key"]
     if data.get("clear_api_key"):
         updates["api_key"] = ""
     elif "api_key" in data and str(data["api_key"]).strip():
@@ -1224,34 +1219,37 @@ def api_extensions():
 
 @llamaccp_api.get("/skills/directory")
 def api_skill_directory():
-    params = {key: request.args[key] for key in ("q", "sort", "limit", "offset", "category") if request.args.get(key)}
-    params.setdefault("limit", "24")
-    params.setdefault("sort", "votes")
+    query = str(request.args.get("q") or "").strip().lower()
     try:
-        response = requests.get("https://www.skillsdirectory.com/api/registry", params=params, timeout=15)
+        response = requests.get("https://api.github.com/repos/NVIDIA/skills/contents/skills", headers={"Accept": "application/vnd.github+json"}, timeout=20)
         response.raise_for_status()
-        return jsonify(response.json())
+        folders = [item for item in response.json() if item.get("type") == "dir"]
+        entries = []
+        for item in folders:
+            name = item.get("name", "")
+            if query and query not in name.lower():
+                continue
+            entries.append({"name": name, "repository": "NVIDIA/skills", "path": f"skills/{name}", "description": "Official NVIDIA Agentic Skill", "url": f"https://build.nvidia.com/agentic-tools/skills"})
+        return jsonify({"skills": entries, "total": len(entries), "source": "NVIDIA Agentic Tools"})
     except Exception as exc:
-        return jsonify({"error": f"Skills Directory request failed: {exc}"}), 502
+        return jsonify({"error": f"NVIDIA skills catalog request failed: {exc}"}), 502
 
 
 @llamaccp_api.post("/skills/scan")
 def api_scan_skill():
     data = request.get_json(silent=True) or {}
-    cfg = load_settings()
-    key = str(data.get("api_key") or cfg.get("skills_directory_key") or "").strip()
-    if not key:
-        return jsonify({"ok": False, "error": "A Skills Directory API key is required for scanning. Save it in Llamaccp Settings."}), 400
     url = str(data.get("url") or "").strip()
-    if not url.startswith("https://github.com/"):
+    if not re.fullmatch(r"https://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+(?:\.git)?/?", url):
         return jsonify({"ok": False, "error": "Enter a public GitHub URL for a skill"}), 400
     try:
-        response = requests.post("https://www.skillsdirectory.com/api/v1/scan", headers={"Authorization": f"Bearer {key}"}, data={"url": url, "fail_below": "F"}, timeout=90)
-        try:
-            body = response.json()
-        except ValueError:
-            body = {"error": response.text[:1000]}
-        return jsonify({"ok": response.ok, "result": body}), (200 if response.ok else response.status_code)
+        executable = shutil.which("skillspector")
+        if not executable:
+            return jsonify({"ok": False, "error": "SkillSpector is not installed in the Llamaccp environment. Install it from NVIDIA/SkillSpector and retry."}), 503
+        result = subprocess.run([executable, "scan", url, "--format", "json", "--no-llm"], capture_output=True, text=True, timeout=180, check=False)
+        report = result.stdout.strip() or result.stderr.strip()
+        try: report = json.loads(report)
+        except (ValueError, TypeError): pass
+        return jsonify({"ok": result.returncode == 0, "result": report}), (200 if result.returncode == 0 else 422)
     except Exception as exc:
         return jsonify({"ok": False, "error": str(exc)}), 502
 

@@ -133,7 +133,6 @@ tailwind.config = {
     </div>
   </section>
 
-  <section class="rounded-lg border border-outline-variant/30 bg-surface-container-low p-4 flex flex-col gap-2"><h2 class="font-mono text-xs uppercase tracking-wider text-white font-semibold">Skills Directory Scanner</h2><p class="text-xs text-outline">Optional API key used by the skill security scanner.</p><input id="cfg-skills-key" type="password" placeholder="Skills Directory API key" class="rounded-[3px] border border-outline-variant/40 bg-surface-container-lowest px-3 py-1.5 text-white"><span id="cfg-skills-key-status" class="text-[10px] text-outline"></span></section>
 
   <!-- OpenAI Endpoint & Auth -->
   <section class="rounded-lg border border-outline-variant/30 bg-surface-container-low p-4 flex flex-col gap-3">
@@ -353,7 +352,6 @@ tailwind.config = {
 
   function applySettings(d) {
     $('cfg-bin').value = d.llama_server_bin || '';
-    $('cfg-skills-key-status').textContent = d.skills_directory_key_set ? 'API key configured' : 'API key not configured';
     $('cfg-resolved-bin').textContent = d.resolved_llama_server_bin
       ? `Resolved: ${d.resolved_llama_server_bin}`
       : 'Resolved: Not found in PATH or default locations';
@@ -411,7 +409,6 @@ tailwind.config = {
   async function save(extra = {}) {
     const payload = {
       llama_server_bin: $('cfg-bin').value.trim(),
-      skills_directory_key: $('cfg-skills-key').value.trim(),
       extensions_dir: $('cfg-extensions-dir').value.trim(),
       default_options: {
         ctx_size: Number($('opt-ctx').value) || 8192,
