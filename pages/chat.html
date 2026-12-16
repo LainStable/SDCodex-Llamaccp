@@ -100,6 +100,8 @@ tailwind.config = {
       <a href="/api/plugins/llamaccp/page/models" class="sd-btn sd-btn-primary">
         <span class="material-symbols-outlined text-[15px]">deployed_code</span>Models
       </a>
+      <a href="/api/plugins/llamaccp/page/skills" class="sd-btn">Skills &amp; MCP</a>
+      <a href="/api/plugins/llamaccp/page/skills" class="sd-btn">Skills &amp; MCP</a>
     </div>
   </header>
 
@@ -229,6 +231,8 @@ tailwind.config = {
           <span class="text-outline text-[10px] uppercase">System Prompt</span>
           <textarea id="param-system" rows="4" placeholder="You are a helpful assistant." class="rounded-[3px] border border-outline-variant/40 bg-surface-container-lowest p-2 text-xs text-white placeholder:text-outline focus:border-badge-checkpoint focus:outline-none"></textarea>
         </label>
+        <div class="rounded-[3px] border border-outline-variant/30 p-2"><div class="mb-1 text-outline text-[10px] uppercase">Extensions for this chat</div><div id="chat-extensions" class="space-y-1 text-xs">Loading…</div></div>
+        <div class="rounded-[3px] border border-outline-variant/30 p-2"><div class="mb-1 text-outline text-[10px] uppercase">Extensions for this chat</div><div id="chat-extensions" class="space-y-1 text-xs">Loading…</div></div>
 
         <div class="grid grid-cols-2 gap-2.5">
           <label class="flex flex-col gap-1">
@@ -338,8 +342,16 @@ tailwind.config = {
   let pendingAttachments = [];
   let abortCtrl = null;
   let isGenerating = false;
+  let chatExtensions = {skills:[],mcp:[]};
+  let chatExtensions = {skills:[],mcp:[]};
 
   const $ = (id) => document.getElementById(id);
+  async function loadChatExtensions() {
+    try {
+      const response = await fetch('/llamaccp/api/extensions'); chatExtensions = await response.json();
+      $('chat-extensions').innerHTML = [...(chatExtensions.skills||[]).map(x=>`<label class="flex gap-2"><input type="checkbox" data-ext-skill="${esc(x.name)}" ${x.enabled?'checked':''}> Skill: ${esc(x.name)}</label>`), ...(chatExtensions.mcp||[]).map(x=>`<label class="flex gap-2"><input type="checkbox" data-ext-mcp="${esc(x.name)}" ${x.enabled?'checked':''}> MCP: ${esc(x.name)}</label>`)].join('') || '<a href="/api/plugins/llamaccp/page/skills">Install skills or configure MCP</a>';
+    } catch { $('chat-extensions').textContent = 'Extension settings unavailable'; }
+  }
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 
   function notify(msg, isErr = false) {
@@ -791,8 +803,12 @@ tailwind.config = {
     saveParams();
 
     const payloadMessages = [];
-    if (params.system && params.system.trim()) {
-      payloadMessages.push({ role: 'system', content: params.system.trim() });
+    let systemPrompt = params.system.trim();
+    const chosenSkills = [...document.querySelectorAll('[data-ext-skill]:checked')].map(x=>x.dataset.extSkill);
+    const chosenMcp = [...document.querySelectorAll('[data-ext-mcp]:checked')].map(x=>x.dataset.extMcp);
+    if (chosenSkills.length || chosenMcp.length) systemPrompt += `\n\nEnabled skills: ${chosenSkills.join(', ') || 'none'}. Enabled MCP servers: ${chosenMcp.join(', ') || 'none'}.`;
+    if (systemPrompt) {
+      payloadMessages.push({ role: 'system', content: systemPrompt });
     }
     for (const m of conv.messages) {
       payloadMessages.push(_formatMessageForApi(m));
@@ -1049,6 +1065,7 @@ tailwind.config = {
   });
 
   loadState();
+  loadChatExtensions();
   renderConvList();
   renderMessages();
   void refreshStatus();

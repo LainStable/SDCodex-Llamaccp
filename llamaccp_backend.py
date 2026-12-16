@@ -336,6 +336,15 @@ def get_config_dir() -> str:
     return _resolve_storage_dir("LLAMACPP_CONFIG", "llamaccp_config")
 
 
+def get_extensions_dir() -> str:
+    cfg = load_settings() if "load_settings" in globals() else {}
+    custom = str(cfg.get("extensions_dir") or "").strip()
+    if custom:
+        os.makedirs(custom, exist_ok=True)
+        return os.path.abspath(custom)
+    return _resolve_storage_dir("LLAMACPP_EXTENSIONS", "llamaccp_extensions")
+
+
 def _settings_file() -> str:
     return os.path.join(get_config_dir(), "settings.json")
 
@@ -363,7 +372,7 @@ def load_settings() -> dict:
 
 def save_settings(updates: dict) -> dict:
     cfg = load_settings()
-    for key in ("llama_server_bin", "api_key", "hf_token"):
+    for key in ("llama_server_bin", "api_key", "hf_token", "extensions_dir"):
         if key in updates:
             cfg[key] = str(updates.get(key) or "").strip()
     if isinstance(updates.get("default_options"), dict):
@@ -1003,6 +1012,7 @@ def api_status():
         "secondary_models_dir": get_secondary_models_dir(),
         "ollama_models_dir": get_ollama_models_dir(),
         "config_dir": get_config_dir(),
+        "extensions_dir": get_extensions_dir(),
         "llama_server_bin": bin_path,
         "llama_server_available": bool(bin_path),
         "binary": _binary_status_snapshot(),
@@ -1163,6 +1173,8 @@ def api_put_settings():
     updates = {}
     if "llama_server_bin" in data:
         updates["llama_server_bin"] = data["llama_server_bin"]
+    if "extensions_dir" in data:
+        updates["extensions_dir"] = data["extensions_dir"]
     if data.get("clear_api_key"):
         updates["api_key"] = ""
     elif "api_key" in data and str(data["api_key"]).strip():
@@ -1180,6 +1192,7 @@ def api_put_settings():
         "secondary_models_dir": get_secondary_models_dir(),
         "ollama_models_dir": get_ollama_models_dir(),
         "config_dir": get_config_dir(),
+        "extensions_dir": get_extensions_dir(),
         "llama_server_bin": cfg.get("llama_server_bin", ""),
         "resolved_llama_server_bin": resolve_llama_server_bin(cfg),
         "api_key_set": bool(cfg.get("api_key")),
@@ -1187,6 +1200,67 @@ def api_put_settings():
         "default_options": cfg.get("default_options", DEFAULT_OPTIONS),
         "openai_endpoints": _openai_base_urls(),
     })
+
+
+def _extension_manifest():
+    path = os.path.join(get_extensions_dir(), "extensions.json")
+    try:
+        with open(path, encoding="utf-8") as handle:
+            data = json.load(handle)
+        return data if isinstance(data, dict) else {"skills": [], "mcp": []}
+    except (OSError, ValueError):
+        return {"skills": [], "mcp": []}
+
+
+@llamaccp_api.get("/extensions")
+def api_extensions():
+    return jsonify({"ok": True, **_extension_manifest(), "directory": get_extensions_dir()})
+
+
+@llamaccp_api.put("/extensions")
+def api_save_extensions():
+    data = request.get_json(silent=True) or {}
+    manifest = _extension_manifest()
+    for key in ("skills", "mcp"):
+        if isinstance(data.get(key), list):
+            manifest[key] = data[key]
+    with open(os.path.join(get_extensions_dir(), "extensions.json"), "w", encoding="utf-8") as handle:
+        json.dump(manifest, handle, indent=2)
+    return jsonify({"ok": True, **manifest, "directory": get_extensions_dir()})
+
+
+@llamaccp_api.post("/skills/install")
+def api_install_skill():
+    data = request.get_json(silent=True) or {}
+    repo = str(data.get("repo") or "").strip().removeprefix("https://github.com/").removesuffix(".git").strip("/")
+    skill = re.sub(r"[^a-zA-Z0-9._-]+", "-", str(data.get("name") or repo.split("/")[-1])).strip("-.")
+    if not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", repo) or not skill:
+        return jsonify({"ok": False, "error": "Enter a GitHub owner/repository and skill name"}), 400
+    api = f"https://api.github.com/repos/{repo}/contents/"
+    skill_path = str(data.get("path") or "").strip("/")
+    try:
+        response = requests.get(api + quote(skill_path, safe="/"), timeout=20, headers={"Accept": "application/vnd.github+json"})
+        response.raise_for_status()
+        items = response.json()
+        if isinstance(items, dict): items = [items]
+        target = os.path.join(get_extensions_dir(), "skills", skill)
+        os.makedirs(target, exist_ok=True)
+        installed = []
+        for item in items:
+            if item.get("type") != "file" or not item.get("download_url"): continue
+            rel = os.path.relpath(item["path"], skill_path or ".")
+            if rel.startswith("..") or os.path.isabs(rel): continue
+            content = requests.get(item["download_url"], timeout=20); content.raise_for_status()
+            out = os.path.join(target, rel); os.makedirs(os.path.dirname(out), exist_ok=True)
+            with open(out, "wb") as handle: handle.write(content.content)
+            installed.append(rel)
+        if not installed: return jsonify({"ok": False, "error": "No files found at that GitHub path"}), 404
+        manifest = _extension_manifest(); manifest["skills"] = [x for x in manifest.get("skills", []) if x.get("name") != skill]
+        manifest["skills"].append({"name": skill, "repo": repo, "path": skill_path, "files": installed, "enabled": True})
+        with open(os.path.join(get_extensions_dir(), "extensions.json"), "w", encoding="utf-8") as handle: json.dump(manifest, handle, indent=2)
+        return jsonify({"ok": True, "skill": manifest["skills"][-1]})
+    except Exception as exc:
+        return jsonify({"ok": False, "error": str(exc)}), 400
 
 
 @llamaccp_api.post("/connect-assistant")

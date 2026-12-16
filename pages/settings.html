@@ -129,6 +129,7 @@ tailwind.config = {
         <div class="text-[10px] text-outline">Config Directory (LLAMACPP_CONFIG)</div>
         <div id="cfg-config-dir" class="mt-0.5 text-white break-all">—</div>
       </div>
+      <label class="rounded-[3px] border border-outline-variant/25 bg-surface-container-lowest p-2.5 font-mono text-[10px] text-outline">Skills &amp; MCP Directory (LLAMACPP_EXTENSIONS)<input id="cfg-extensions-dir" class="mt-1 w-full rounded border border-outline-variant/40 bg-slate-950 px-2 py-1 text-xs text-white" placeholder="/data/llamaccp_extensions"></label>
     </div>
   </section>
 
@@ -358,6 +359,7 @@ tailwind.config = {
 
     if (d.models_dir) $('cfg-models-dir').textContent = d.models_dir;
     if (d.config_dir) $('cfg-config-dir').textContent = d.config_dir;
+    $('cfg-extensions-dir').value = d.extensions_dir || '';
     $('cfg-secondary-models-dir').textContent = d.secondary_models_dir || 'Not configured (set in Plugin Volumes)';
     $('cfg-ollama-models-dir').textContent = d.ollama_models_dir || 'Not configured (set in Plugin Volumes)';
     if (d.openai_endpoints) {
@@ -406,6 +408,7 @@ tailwind.config = {
   async function save(extra = {}) {
     const payload = {
       llama_server_bin: $('cfg-bin').value.trim(),
+      extensions_dir: $('cfg-extensions-dir').value.trim(),
       default_options: {
         ctx_size: Number($('opt-ctx').value) || 8192,
         n_gpu_layers: Number($('opt-ngl').value),

@@ -397,6 +397,7 @@ tailwind.config = {
 (() => {
   let activeTab = 'local';
   let localModels = [];
+  const favoriteModels = new Set(JSON.parse(localStorage.getItem('llamaccp.favorite_models.v1') || '[]'));
   let hfModels = [];
   let selectedLocal = null;
   let selectedHf = null;
@@ -738,7 +739,7 @@ tailwind.config = {
     const listEl = $('model-list');
     const q = $('search-input').value.trim().toLowerCase();
     if (activeTab === 'local') {
-      const rows = localModels.filter((m) => !q || m.rel_path.toLowerCase().includes(q));
+      const rows = localModels.filter((m) => !q || m.rel_path.toLowerCase().includes(q)).sort((a,b) => Number(favoriteModels.has(b.rel_path))-Number(favoriteModels.has(a.rel_path)) || a.name.localeCompare(b.name));
       if (!rows.length) {
         listEl.innerHTML = '<div class="py-8 text-center font-mono text-xs text-outline">No local GGUF models found. Switch to HuggingFace Hub to download one.</div>';
         return;
@@ -749,6 +750,7 @@ tailwind.config = {
           <div class="flex items-center justify-between gap-2">
             <span class="font-mono text-xs text-white font-medium truncate">${esc(m.name)}</span>
             <div class="flex items-center gap-1 shrink-0">
+              <span role="button" tabindex="0" data-fav="${esc(m.rel_path)}" title="${favoriteModels.has(m.rel_path) ? 'Unfavorite model' : 'Favorite model'}" class="model-favorite text-base ${favoriteModels.has(m.rel_path) ? 'text-amber-300' : 'text-outline'}">${favoriteModels.has(m.rel_path) ? '★' : '☆'}</span>
               ${m.is_mmproj ? `<span class="rounded-[3px] bg-badge-checkpoint/20 border border-badge-checkpoint/40 px-1.5 py-0.5 font-mono text-[10px] text-primary">MMPROJ</span>` : ''}
               ${m.quant ? `<span class="rounded-[3px] bg-badge-sdxl/20 border border-badge-sdxl/40 px-1.5 py-0.5 font-mono text-[10px] text-secondary">${esc(m.quant)}</span>` : ''}
             </div>
@@ -764,6 +766,10 @@ tailwind.config = {
           const m = localModels.find((x) => x.rel_path === btn.getAttribute('data-rel'));
           if (m) void selectLocalModel(m);
         };
+      });
+      listEl.querySelectorAll('[data-fav]').forEach((star) => {
+        const toggle = (event) => { event.stopPropagation(); const key = star.dataset.fav; favoriteModels.has(key) ? favoriteModels.delete(key) : favoriteModels.add(key); localStorage.setItem('llamaccp.favorite_models.v1', JSON.stringify([...favoriteModels])); renderList(); };
+        star.onclick = toggle; star.onkeydown = (event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); toggle(event); } };
       });
     } else {
       if (!hfModels.length) {
