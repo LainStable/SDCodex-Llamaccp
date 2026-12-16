@@ -1266,6 +1266,60 @@ def api_skill_directory():
         return jsonify({"error": f"NVIDIA skills catalog request failed: {exc}"}), 502
 
 
+@llamaccp_api.get("/mcp/directory")
+def api_mcp_directory():
+    query = str(request.args.get("q") or "").strip()
+    try:
+        limit = min(50, max(1, int(request.args.get("limit", "12"))))
+    except ValueError:
+        limit = 12
+    params = {"limit": limit, "version": "latest"}
+    if query:
+        if len(query) < 3:
+            return jsonify({"error": "Search terms must contain at least three characters."}), 400
+        params["search"] = query
+    cursor = str(request.args.get("cursor") or "").strip()
+    if cursor:
+        params["cursor"] = cursor
+    try:
+        response = requests.get(
+            "https://registry.modelcontextprotocol.io/v0.1/servers",
+            params=params,
+            headers={"Accept": "application/json"},
+            timeout=20,
+        )
+        response.raise_for_status()
+        payload = response.json()
+        rows = payload.get("servers", []) if isinstance(payload, dict) else []
+        servers = []
+        for row in rows:
+            server = row.get("server", row)
+            if not isinstance(server, dict):
+                continue
+            metadata = row.get("_meta", {}).get("io.modelcontextprotocol.registry/official", {})
+            if metadata.get("status") not in (None, "active"):
+                continue
+            servers.append({
+                "name": server.get("name", "Unknown MCP server"),
+                "description": server.get("description", ""),
+                "version": server.get("version", ""),
+                "website": server.get("websiteUrl", ""),
+                "repository": (server.get("repository") or {}).get("url", "") if isinstance(server.get("repository"), dict) else "",
+                "packages": server.get("packages", []),
+                "remotes": server.get("remotes", []),
+                "status": metadata.get("status", "active"),
+            })
+        page_meta = payload.get("metadata", {}) if isinstance(payload, dict) else {}
+        return jsonify({
+            "servers": servers,
+            "nextCursor": page_meta.get("nextCursor"),
+            "total": page_meta.get("count"),
+            "source": "Official MCP Registry",
+        })
+    except Exception as exc:
+        return jsonify({"error": f"Official MCP Registry request failed: {exc}"}), 502
+
+
 @llamaccp_api.post("/skills/scan")
 def api_scan_skill():
     data = request.get_json(silent=True) or {}
