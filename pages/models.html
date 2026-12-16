@@ -397,7 +397,8 @@ tailwind.config = {
 (() => {
   let activeTab = 'local';
   let localModels = [];
-  const favoriteModels = new Set(JSON.parse(localStorage.getItem('llamaccp.favorite_models.v1') || '[]'));
+  const favoriteModels = new Set();
+  let favoriteModelsLoaded = false;
   let hfModels = [];
   let selectedLocal = null;
   let selectedHf = null;
@@ -713,6 +714,33 @@ tailwind.config = {
 
   async function loadLocalModels() {
     try {
+      if (!favoriteModelsLoaded) {
+        const saved = await apiJson('/llamaccp/api/models/favorites');
+        let favorites = Array.isArray(saved.favorites) ? saved.favorites : [];
+        if (!saved.configured) {
+          try {
+            const legacy = JSON.parse(localStorage.getItem('llamaccp.favorite_models.v1') || '[]');
+            if (Array.isArray(legacy) && legacy.length) {
+              const migrated = await apiJson('/llamaccp/api/models/favorites', {
+                method: 'PUT', headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify({favorites: legacy}),
+              });
+              favorites = migrated.favorites || legacy;
+            } else {
+              await apiJson('/llamaccp/api/models/favorites', {
+                method: 'PUT', headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify({favorites: []}),
+              });
+            }
+          } catch (migrationError) {
+            // Keep the old browser copy usable if the server-side migration cannot be saved.
+            try { favorites = JSON.parse(localStorage.getItem('llamaccp.favorite_models.v1') || '[]'); } catch { favorites = []; }
+          }
+        }
+        favoriteModels.clear();
+        (Array.isArray(favorites) ? favorites : []).forEach((key) => favoriteModels.add(key));
+        favoriteModelsLoaded = true;
+      }
       const d = await apiJson('/llamaccp/api/models/local');
       localModels = d.models || [];
       if (activeTab === 'local') renderList();
@@ -768,7 +796,18 @@ tailwind.config = {
         };
       });
       listEl.querySelectorAll('[data-fav]').forEach((star) => {
-        const toggle = (event) => { event.stopPropagation(); const key = star.dataset.fav; favoriteModels.has(key) ? favoriteModels.delete(key) : favoriteModels.add(key); localStorage.setItem('llamaccp.favorite_models.v1', JSON.stringify([...favoriteModels])); renderList(); };
+        const toggle = (event) => {
+          event.stopPropagation();
+          const key = star.dataset.fav;
+          favoriteModels.has(key) ? favoriteModels.delete(key) : favoriteModels.add(key);
+          const favorites = [...favoriteModels];
+          localStorage.setItem('llamaccp.favorite_models.v1', JSON.stringify(favorites));
+          renderList();
+          void apiJson('/llamaccp/api/models/favorites', {
+            method: 'PUT', headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({favorites}),
+          }).catch((error) => notify(`Could not save model favorites: ${error.message}`, true));
+        };
         star.onclick = toggle; star.onkeydown = (event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); toggle(event); } };
       });
     } else {

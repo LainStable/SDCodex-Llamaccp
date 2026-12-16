@@ -383,6 +383,11 @@ def save_settings(updates: dict) -> dict:
             cfg[key] = str(updates.get(key) or "").strip()
     if isinstance(updates.get("default_options"), dict):
         cfg["default_options"] = {**cfg["default_options"], **updates["default_options"]}
+    if isinstance(updates.get("model_favorites"), list):
+        cfg["model_favorites"] = list(dict.fromkeys(
+            str(item).strip() for item in updates["model_favorites"]
+            if isinstance(item, str) and item.strip() and len(item) <= 2048
+        ))
     with open(_settings_file(), "w", encoding="utf-8") as f:
         json.dump(cfg, f, indent=2)
     return cfg
@@ -1549,6 +1554,27 @@ def api_connect_assistant():
 # --------------------------------------------------------------------------- #
 #  Local Models & Model Cards
 # --------------------------------------------------------------------------- #
+
+@llamaccp_api.get("/models/favorites")
+def api_get_model_favorites():
+    cfg = load_settings()
+    favorites = cfg.get("model_favorites")
+    return jsonify({
+        "ok": True,
+        "favorites": favorites if isinstance(favorites, list) else [],
+        "configured": isinstance(favorites, list),
+    })
+
+
+@llamaccp_api.put("/models/favorites")
+def api_put_model_favorites():
+    data = request.get_json(silent=True) or {}
+    favorites = data.get("favorites")
+    if not isinstance(favorites, list):
+        return jsonify({"ok": False, "error": "favorites must be a list"}), 400
+    cfg = save_settings({"model_favorites": favorites})
+    return jsonify({"ok": True, "favorites": cfg.get("model_favorites", [])})
+
 
 @llamaccp_api.get("/models/local")
 def api_local_models():
