@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import atexit
 import collections
+import concurrent.futures
 import ctypes.util
 import hmac
 import json
@@ -1221,16 +1222,46 @@ def api_extensions():
 def api_skill_directory():
     query = str(request.args.get("q") or "").strip().lower()
     try:
-        response = requests.get("https://api.github.com/repos/NVIDIA/skills/contents/skills", headers={"Accept": "application/vnd.github+json"}, timeout=20)
+        page = max(1, int(request.args.get("page", "1")))
+    except ValueError:
+        page = 1
+    try:
+        limit = min(48, max(1, int(request.args.get("limit", "24"))))
+    except ValueError:
+        limit = 24
+    try:
+        response = requests.get("https://api.github.com/repos/NVIDIA/skills/git/trees/main", params={"recursive": "1"}, headers={"Accept": "application/vnd.github+json"}, timeout=30)
         response.raise_for_status()
-        folders = [item for item in response.json() if item.get("type") == "dir"]
-        entries = []
-        for item in folders:
-            name = item.get("name", "")
+        tree = response.json().get("tree", [])
+        skill_files = [item.get("path", "") for item in tree if item.get("type") == "blob" and item.get("path", "").endswith("/SKILL.md")]
+        skills = []
+        for skill_file in skill_files:
+            if "/skills/" not in skill_file:
+                continue
+            name = skill_file.rsplit("/", 1)[0].rsplit("/", 1)[-1]
             if query and query not in name.lower():
                 continue
-            entries.append({"name": name, "repository": "NVIDIA/skills", "path": f"skills/{name}", "description": "Official NVIDIA Agentic Skill", "url": f"https://build.nvidia.com/agentic-tools/skills"})
-        return jsonify({"skills": entries, "total": len(entries), "source": "NVIDIA Agentic Tools"})
+            skills.append({"name": name, "repository": "NVIDIA/skills", "path": skill_file.rsplit("/", 1)[0], "skill_file": skill_file})
+        skills.sort(key=lambda item: item["name"].casefold())
+        total = len(skills)
+        filtered = skills[(page - 1) * limit:page * limit]
+        def describe(item):
+            name = item["name"]
+            path = item["path"]
+            desc = "Official NVIDIA Agentic Skill"
+            try:
+                raw = requests.get(f"https://raw.githubusercontent.com/NVIDIA/skills/main/{item['skill_file']}", timeout=12)
+                if raw.ok:
+                    match = re.search(r"(?ms)^description:\s*(?:[|>]\s*\n)?(.*?)(?=^\w[\w-]*:\s|^---\s*$)", raw.text)
+                    if match:
+                        lines = [line.strip().strip("\"'") for line in match.group(1).splitlines() if line.strip()]
+                        if lines: desc = " ".join(lines)[:500]
+            except Exception:
+                pass
+            return {"name": name, "repository": "NVIDIA/skills", "path": path, "description": desc, "url": "https://build.nvidia.com/agentic-tools/skills", "verified": True}
+        with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
+            entries = list(pool.map(describe, filtered))
+        return jsonify({"skills": entries, "total": total, "page": page, "limit": limit, "hasMore": page * limit < total, "source": "NVIDIA Agentic Tools"})
     except Exception as exc:
         return jsonify({"error": f"NVIDIA skills catalog request failed: {exc}"}), 502
 
